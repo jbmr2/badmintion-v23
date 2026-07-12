@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { db } from '../lib/firebase';
-import { collection, query, where, onSnapshot } from 'firebase/firestore';
+import { collection, query, where, onSnapshot, doc } from 'firebase/firestore';
 import { Trophy, Calendar, Sparkles, Clock, Star } from 'lucide-react';
 
 interface Fixture {
@@ -29,6 +29,16 @@ interface Fixture {
 export default function RecentMatches({ tournamentId }: { tournamentId: string }) {
   const [recentFixtures, setRecentFixtures] = useState<Fixture[]>([]);
   const [loading, setLoading] = useState(true);
+  const [sport, setSport] = useState<string>('');
+
+  useEffect(() => {
+    const unsubTournament = onSnapshot(doc(db, 'tournaments', tournamentId), (snapshot) => {
+      if (snapshot.exists()) {
+        setSport(snapshot.data().sport || '');
+      }
+    });
+    return () => unsubTournament();
+  }, [tournamentId]);
 
   useEffect(() => {
     const fixturesQuery = query(
@@ -68,9 +78,17 @@ export default function RecentMatches({ tournamentId }: { tournamentId: string }
   const getWinner = (f: Fixture) => {
     if (f.isWalkover) return f.walkoverWinner as 'player1' | 'player2';
     if (!f.scores) return null;
-    const s = f.scores;
-    const p1Sets = (s.p1g1 > s.p2g1 ? 1 : 0) + (s.p1g2 > s.p2g2 ? 1 : 0) + (s.p1g3 > s.p2g3 ? 1 : 0);
-    const p2Sets = (s.p2g1 > s.p1g1 ? 1 : 0) + (s.p2g2 > s.p1g2 ? 1 : 0) + (s.p2g3 > s.p1g3 ? 1 : 0);
+    const s = f.scores as any;
+    const isTableTennis = sport === 'table_tennis';
+    const maxSets = isTableTennis ? 5 : 3;
+    let p1Sets = 0;
+    let p2Sets = 0;
+    for (let i = 1; i <= maxSets; i++) {
+      const p1 = s[`p1g${i}`] || 0;
+      const p2 = s[`p2g${i}`] || 0;
+      if (p1 > p2) p1Sets++;
+      else if (p2 > p1) p2Sets++;
+    }
     if (p1Sets > p2Sets) return 'player1';
     if (p2Sets > p1Sets) return 'player2';
     return null;
@@ -170,17 +188,20 @@ export default function RecentMatches({ tournamentId }: { tournamentId: string }
                       ) : (
                         f.scores && (
                           <>
-                            <span className={`px-1.5 py-0.5 rounded ${f.scores.p1g1 > f.scores.p2g1 ? 'bg-indigo-100/70 font-black text-indigo-700' : 'text-slate-400'}`}>
-                              {f.scores.p1g1}
-                            </span>
-                            <span className={`px-1.5 py-0.5 rounded ${f.scores.p1g2 > f.scores.p2g2 ? 'bg-indigo-100/70 font-black text-indigo-700' : 'text-slate-400'}`}>
-                              {f.scores.p1g2}
-                            </span>
-                            {(f.scores.p1g3 > 0 || f.scores.p2g3 > 0) && (
-                              <span className={`px-1.5 py-0.5 rounded ${f.scores.p1g3 > f.scores.p2g3 ? 'bg-indigo-100/70 font-black text-indigo-700' : 'text-slate-400'}`}>
-                                {f.scores.p1g3}
-                              </span>
-                            )}
+                            {[1, 2, 3, 4, 5].map((setNum) => {
+                              const s = f.scores as any;
+                              const p1 = s[`p1g${setNum}`] || 0;
+                              const p2 = s[`p2g${setNum}`] || 0;
+                              const isTableTennis = sport === 'table_tennis';
+                              const maxSets = isTableTennis ? 5 : 3;
+                              if (setNum > maxSets) return null;
+                              if (setNum > 2 && p1 === 0 && p2 === 0) return null;
+                              return (
+                                <span key={setNum} className={`px-1.5 py-0.5 rounded ${p1 > p2 ? 'bg-indigo-100/70 font-black text-indigo-700' : 'text-slate-400'}`}>
+                                  {p1}
+                                </span>
+                              );
+                            })}
                           </>
                         )
                       )}
@@ -206,17 +227,20 @@ export default function RecentMatches({ tournamentId }: { tournamentId: string }
                       ) : (
                         f.scores && (
                           <>
-                            <span className={`px-1.5 py-0.5 rounded ${f.scores.p2g1 > f.scores.p1g1 ? 'bg-indigo-100/70 font-black text-indigo-700' : 'text-slate-400'}`}>
-                              {f.scores.p2g1}
-                            </span>
-                            <span className={`px-1.5 py-0.5 rounded ${f.scores.p2g2 > f.scores.p1g2 ? 'bg-indigo-100/70 font-black text-indigo-700' : 'text-slate-400'}`}>
-                              {f.scores.p2g2}
-                            </span>
-                            {(f.scores.p1g3 > 0 || f.scores.p2g3 > 0) && (
-                              <span className={`px-1.5 py-0.5 rounded ${f.scores.p2g3 > f.scores.p1g3 ? 'bg-indigo-100/70 font-black text-indigo-700' : 'text-slate-400'}`}>
-                                {f.scores.p2g3}
-                              </span>
-                            )}
+                            {[1, 2, 3, 4, 5].map((setNum) => {
+                              const s = f.scores as any;
+                              const p1 = s[`p1g${setNum}`] || 0;
+                              const p2 = s[`p2g${setNum}`] || 0;
+                              const isTableTennis = sport === 'table_tennis';
+                              const maxSets = isTableTennis ? 5 : 3;
+                              if (setNum > maxSets) return null;
+                              if (setNum > 2 && p1 === 0 && p2 === 0) return null;
+                              return (
+                                <span key={setNum} className={`px-1.5 py-0.5 rounded ${p2 > p1 ? 'bg-indigo-100/70 font-black text-indigo-700' : 'text-slate-400'}`}>
+                                  {p2}
+                                </span>
+                              );
+                            })}
                           </>
                         )
                       )}

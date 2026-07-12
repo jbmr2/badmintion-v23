@@ -671,12 +671,14 @@ export default function PointsTable({
 
   const generateShortId = () => Math.random().toString(36).substring(2, 6);
 
-  // Helper to check if a set is finished (badminton professional rules)
+  // Helper to check if a set is finished (badminton / table tennis rules)
   const isSetFinished = (p1: number, p2: number, pointsLimit: number) => {
     const target = pointsLimit || 21;
+    const isTableTennis = tournament?.sport === 'table_tennis';
+    const diffNeeded = isTableTennis ? 3 : 2;
     if (p1 >= target || p2 >= target) {
-      if (Math.abs(p1 - p2) >= 2) return true;
-      if (p1 === 30 || p2 === 30) return true;
+      if (Math.abs(p1 - p2) >= diffNeeded) return true;
+      if (!isTableTennis && (p1 === 30 || p2 === 30)) return true;
     }
     return false;
   };
@@ -695,10 +697,12 @@ export default function PointsTable({
     if (!fixture.scores) return null;
     const s = fixture.scores;
     const target = Number(fixture.pointsTarget) || 21;
+    const isTableTennis = tournament?.sport === 'table_tennis';
+    const maxSets = isTableTennis ? 5 : 3;
     
     let p1Games = 0;
     let p2Games = 0;
-    for (let i = 1; i <= 3; i++) {
+    for (let i = 1; i <= maxSets; i++) {
       const p1 = s[`p1g${i}`] || 0;
       const p2 = s[`p2g${i}`] || 0;
       if (isSetFinished(p1, p2, target)) {
@@ -817,8 +821,8 @@ export default function PointsTable({
       
       groupedStats[groupName][p1].gamesWon += match.p1Games || 0;
       groupedStats[groupName][p1].gamesLost += match.p2Games || 0;
-      groupedStats[groupName][p1].pointsScored += (s.p1g1 || 0) + (s.p1g2 || 0) + (s.p1g3 || 0);
-      groupedStats[groupName][p1].pointsAgainst += (s.p2g1 || 0) + (s.p2g2 || 0) + (s.p2g3 || 0);
+      groupedStats[groupName][p1].pointsScored += (s.p1g1 || 0) + (s.p1g2 || 0) + (s.p1g3 || 0) + (s.p1g4 || 0) + (s.p1g5 || 0);
+      groupedStats[groupName][p1].pointsAgainst += (s.p2g1 || 0) + (s.p2g2 || 0) + (s.p2g3 || 0) + (s.p2g4 || 0) + (s.p2g5 || 0);
 
       // Update P2
       if (match.winner === 'player2') groupedStats[groupName][p2].wins++;
@@ -826,8 +830,8 @@ export default function PointsTable({
       
       groupedStats[groupName][p2].gamesWon += match.p2Games || 0;
       groupedStats[groupName][p2].gamesLost += match.p1Games || 0;
-      groupedStats[groupName][p2].pointsScored += (s.p2g1 || 0) + (s.p2g2 || 0) + (s.p2g3 || 0);
-      groupedStats[groupName][p2].pointsAgainst += (s.p1g1 || 0) + (s.p1g2 || 0) + (s.p1g3 || 0);
+      groupedStats[groupName][p2].pointsScored += (s.p2g1 || 0) + (s.p2g2 || 0) + (s.p2g3 || 0) + (s.p2g4 || 0) + (s.p2g5 || 0);
+      groupedStats[groupName][p2].pointsAgainst += (s.p1g1 || 0) + (s.p1g2 || 0) + (s.p1g3 || 0) + (s.p1g4 || 0) + (s.p1g5 || 0);
 
       // Award female player bonus points (+5 points flat for 1st match played)
       const playerRootMap = Object.fromEntries(allRootsPlayers.map(ap => [ap.id, ap.rootName || '']));
@@ -1575,11 +1579,8 @@ export default function PointsTable({
     const isDoublesMatch = !!(f.isDoubles || f.player1aId || f.player1bId || f.player2aId || f.player2bId);
 
     // Determine scores safely
-    const s = f.scores || { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0 };
+    const s = f.scores || { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0, p1g4: 0, p2g4: 0, p1g5: 0, p2g5: 0 };
     const isCompleted = f.status === 'completed';
-
-    // Show Game 3 if Game 3 has any scores or if the match was a 3-set match
-    const showG3 = (s.p1g3 > 0 || s.p2g3 > 0 || (isCompleted && (s.p1g1 > 0 || s.p1g2 > 0) && !((s.p1g1 > s.p2g1 && s.p1g2 > s.p2g2) || (s.p2g1 > s.p1g1 && s.p2g2 > s.p1g2))));
 
     // Determine team displays and L2 names
     const p1NameMain = isDoublesMatch ? f.player1aName : f.player1Name;
@@ -1651,23 +1652,21 @@ export default function PointsTable({
                   )
                 ) : (
                   <>
-                    <span className={`w-8 h-8 flex items-center justify-center rounded-lg ${
-                      isCompleted && s.p1g1 > s.p2g1 ? 'bg-amber-400 text-slate-950 font-black' : 'bg-slate-800 text-slate-300'
-                    }`}>
-                      {s.p1g1 || 0}
-                    </span>
-                    <span className={`w-8 h-8 flex items-center justify-center rounded-lg ${
-                      isCompleted && s.p1g2 > s.p2g2 ? 'bg-amber-400 text-slate-950 font-black' : 'bg-slate-800 text-slate-300'
-                    }`}>
-                      {s.p1g2 || 0}
-                    </span>
-                    {showG3 && (
-                      <span className={`w-8 h-8 flex items-center justify-center rounded-lg ${
-                        isCompleted && s.p1g3 > s.p2g3 ? 'bg-amber-400 text-slate-950 font-black' : 'bg-slate-800 text-slate-300'
-                      }`}>
-                        {s.p1g3 || 0}
-                      </span>
-                    )}
+                    {[1, 2, 3, 4, 5].map((setNum) => {
+                      const p1 = s[`p1g${setNum}`] || 0;
+                      const p2 = s[`p2g${setNum}`] || 0;
+                      const isTableTennis = tournament?.sport === 'table_tennis';
+                      const maxSets = isTableTennis ? 5 : 3;
+                      if (setNum > maxSets) return null;
+                      if (setNum > 2 && p1 === 0 && p2 === 0) return null;
+                      return (
+                        <span key={setNum} className={`w-8 h-8 flex items-center justify-center rounded-lg ${
+                          isCompleted && p1 > p2 ? 'bg-amber-400 text-slate-950 font-black' : 'bg-slate-800 text-slate-300'
+                        }`}>
+                          {p1}
+                        </span>
+                      );
+                    })}
                   </>
                 )}
               </div>
@@ -1712,23 +1711,21 @@ export default function PointsTable({
                   )
                 ) : (
                   <>
-                    <span className={`w-8 h-8 flex items-center justify-center rounded-lg ${
-                      isCompleted && s.p2g1 > s.p1g1 ? 'bg-amber-400 text-slate-950 font-black' : 'bg-slate-800 text-slate-300'
-                    }`}>
-                      {s.p2g1 || 0}
-                    </span>
-                    <span className={`w-8 h-8 flex items-center justify-center rounded-lg ${
-                      isCompleted && s.p2g2 > s.p1g2 ? 'bg-amber-400 text-slate-950 font-black' : 'bg-slate-800 text-slate-300'
-                    }`}>
-                      {s.p2g2 || 0}
-                    </span>
-                    {showG3 && (
-                      <span className={`w-8 h-8 flex items-center justify-center rounded-lg ${
-                        isCompleted && s.p2g3 > s.p1g3 ? 'bg-amber-400 text-slate-950 font-black' : 'bg-slate-800 text-slate-300'
-                      }`}>
-                        {s.p2g3 || 0}
-                      </span>
-                    )}
+                    {[1, 2, 3, 4, 5].map((setNum) => {
+                      const p1 = s[`p1g${setNum}`] || 0;
+                      const p2 = s[`p2g${setNum}`] || 0;
+                      const isTableTennis = tournament?.sport === 'table_tennis';
+                      const maxSets = isTableTennis ? 5 : 3;
+                      if (setNum > maxSets) return null;
+                      if (setNum > 2 && p1 === 0 && p2 === 0) return null;
+                      return (
+                        <span key={setNum} className={`w-8 h-8 flex items-center justify-center rounded-lg ${
+                          isCompleted && p2 > p1 ? 'bg-amber-400 text-slate-950 font-black' : 'bg-slate-800 text-slate-300'
+                        }`}>
+                          {p2}
+                        </span>
+                      );
+                    })}
                   </>
                 )}
               </div>
@@ -1800,23 +1797,21 @@ export default function PointsTable({
                 )
               ) : (
                 <>
-                  <span className={`w-7 h-7 flex items-center justify-center rounded-md ${
-                    isCompleted && s.p1g1 > s.p2g1 ? 'bg-indigo-50 text-indigo-600 border border-indigo-100' : 'bg-slate-50 text-slate-500'
-                  }`}>
-                    {s.p1g1 || 0}
-                  </span>
-                  <span className={`w-7 h-7 flex items-center justify-center rounded-md ${
-                    isCompleted && s.p1g2 > s.p2g2 ? 'bg-indigo-50 text-indigo-600 border border-indigo-100' : 'bg-slate-50 text-slate-500'
-                  }`}>
-                    {s.p1g2 || 0}
-                  </span>
-                  {showG3 && (
-                    <span className={`w-7 h-7 flex items-center justify-center rounded-md ${
-                      isCompleted && s.p1g3 > s.p2g3 ? 'bg-indigo-50 text-indigo-600 border border-indigo-100' : 'bg-slate-50 text-slate-500'
-                    }`}>
-                      {s.p1g3 || 0}
-                    </span>
-                  )}
+                  {[1, 2, 3, 4, 5].map((setNum) => {
+                    const p1 = s[`p1g${setNum}`] || 0;
+                    const p2 = s[`p2g${setNum}`] || 0;
+                    const isTableTennis = tournament?.sport === 'table_tennis';
+                    const maxSets = isTableTennis ? 5 : 3;
+                    if (setNum > maxSets) return null;
+                    if (setNum > 2 && p1 === 0 && p2 === 0) return null;
+                    return (
+                      <span key={setNum} className={`w-7 h-7 flex items-center justify-center rounded-md ${
+                        isCompleted && p1 > p2 ? 'bg-indigo-50 text-indigo-600 border border-indigo-100' : 'bg-slate-50 text-slate-500'
+                      }`}>
+                        {p1}
+                      </span>
+                    );
+                  })}
                 </>
               )}
             </div>
@@ -1861,23 +1856,21 @@ export default function PointsTable({
                 )
               ) : (
                 <>
-                  <span className={`w-7 h-7 flex items-center justify-center rounded-md ${
-                    isCompleted && s.p2g1 > s.p1g1 ? 'bg-indigo-50 text-indigo-600 border border-indigo-100' : 'bg-slate-50 text-slate-500'
-                  }`}>
-                    {s.p2g1 || 0}
-                  </span>
-                  <span className={`w-7 h-7 flex items-center justify-center rounded-md ${
-                    isCompleted && s.p2g2 > s.p1g2 ? 'bg-indigo-50 text-indigo-600 border border-indigo-100' : 'bg-slate-50 text-slate-500'
-                  }`}>
-                    {s.p2g2 || 0}
-                  </span>
-                  {showG3 && (
-                    <span className={`w-7 h-7 flex items-center justify-center rounded-md ${
-                      isCompleted && s.p2g3 > s.p1g3 ? 'bg-indigo-50 text-indigo-600 border border-indigo-100' : 'bg-slate-50 text-slate-500'
-                    }`}>
-                      {s.p2g3 || 0}
-                    </span>
-                  )}
+                  {[1, 2, 3, 4, 5].map((setNum) => {
+                    const p1 = s[`p1g${setNum}`] || 0;
+                    const p2 = s[`p2g${setNum}`] || 0;
+                    const isTableTennis = tournament?.sport === 'table_tennis';
+                    const maxSets = isTableTennis ? 5 : 3;
+                    if (setNum > maxSets) return null;
+                    if (setNum > 2 && p1 === 0 && p2 === 0) return null;
+                    return (
+                      <span key={setNum} className={`w-7 h-7 flex items-center justify-center rounded-md ${
+                        isCompleted && p2 > p1 ? 'bg-indigo-50 text-indigo-600 border border-indigo-100' : 'bg-slate-50 text-slate-500'
+                      }`}>
+                        {p2}
+                      </span>
+                    );
+                  })}
                 </>
               )}
             </div>
@@ -1951,8 +1944,8 @@ export default function PointsTable({
         : [fixture.player2Id].filter(Boolean);
 
       const s = match.scores || {};
-      const team1Points = (s.p1g1 || 0) + (s.p1g2 || 0) + (s.p1g3 || 0);
-      const team2Points = (s.p2g1 || 0) + (s.p2g2 || 0) + (s.p2g3 || 0);
+      const team1Points = (s.p1g1 || 0) + (s.p1g2 || 0) + (s.p1g3 || 0) + (s.p1g4 || 0) + (s.p1g5 || 0);
+      const team2Points = (s.p2g1 || 0) + (s.p2g2 || 0) + (s.p2g3 || 0) + (s.p2g4 || 0) + (s.p2g5 || 0);
 
       const winnerKey = match.winner;
 

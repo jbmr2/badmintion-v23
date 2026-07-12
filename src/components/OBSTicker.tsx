@@ -14,8 +14,25 @@ export default function OBSTicker({
   court?: string;
 }) {
   const [fixture, setFixture] = useState<any>(null);
+  const [tournament, setTournament] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  const isTableTennis = tournament?.sport === 'table_tennis';
+  const maxSets = isTableTennis ? 5 : 3;
+  const setsNeededToWin = isTableTennis ? 3 : 2;
+
+  // Subscribe to tournament details for sport and other metadata
+  useEffect(() => {
+    if (!tournamentId) return;
+    const docRef = doc(db, 'tournaments', tournamentId);
+    const unsubscribe = onSnapshot(docRef, (docSnap) => {
+      if (docSnap.exists()) {
+        setTournament({ id: docSnap.id, ...docSnap.data() });
+      }
+    });
+    return () => unsubscribe();
+  }, [tournamentId]);
 
   // Styling presets for streamers
   // presets: 'modern-bar' (ESPN horizontal), 'compact-box' (Floating card), 'arcade-neon' (Glow effects), 'score-only' (Minimalist top-left transparent)
@@ -156,9 +173,10 @@ export default function OBSTicker({
   // Helper to check if set is completed
   const isSetFinished = (p1: number, p2: number, pointsTarget: number) => {
     const target = pointsTarget || 21;
+    const diffNeeded = isTableTennis ? 3 : 2;
     if (p1 >= target || p2 >= target) {
-      if (Math.abs(p1 - p2) >= 2) return true;
-      if (p1 === 30 || p2 === 30) return true;
+      if (Math.abs(p1 - p2) >= diffNeeded) return true;
+      if (!isTableTennis && (p1 === 30 || p2 === 30)) return true;
     }
     return false;
   };
@@ -253,15 +271,22 @@ export default function OBSTicker({
   }
 
   // Calculate scores
-  const s = fixture.scores || { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0 };
+  const s = fixture.scores || { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0, p1g4: 0, p2g4: 0, p1g5: 0, p2g5: 0 };
   const target = Number(fixture.pointsTarget) || (fixture.matchType === 'league' ? 15 : 21);
 
   // Auto detect active set index
-  const g1Done = isSetFinished(s.p1g1, s.p2g1, target);
-  const g2Done = isSetFinished(s.p1g2, s.p2g2, target);
   let activeSetIndex = 1;
-  if (g1Done && !g2Done) activeSetIndex = 2;
-  else if (g1Done && g2Done) activeSetIndex = 3;
+  for (let num = 1; num <= maxSets; num++) {
+    const p1 = s[`p1g${num}`] || 0;
+    const p2 = s[`p2g${num}`] || 0;
+    if (!isSetFinished(p1, p2, target)) {
+      activeSetIndex = num;
+      break;
+    }
+    if (num === maxSets) {
+      activeSetIndex = maxSets;
+    }
+  }
 
   const currentP1Score = s[`p1g${activeSetIndex}`] || 0;
   const currentP2Score = s[`p2g${activeSetIndex}`] || 0;
@@ -281,7 +306,7 @@ export default function OBSTicker({
       // Determine if they won another set already
       let p1SetsWon = 0;
       let p2SetsWon = 0;
-      for (let i = 1; i <= 3; i++) {
+      for (let i = 1; i <= maxSets; i++) {
         if (i === activeSetIndex) continue;
         const p1S = s[`p1g${i}`] || 0;
         const p2S = s[`p2g${i}`] || 0;
@@ -294,16 +319,17 @@ export default function OBSTicker({
       const playerKey = isP1GamePoint ? 'player1' : 'player2';
       const setsWonAlready = playerKey === 'player1' ? p1SetsWon : p2SetsWon;
 
-      if (setsWonAlready === 1 || activeSetIndex === 3) {
+      if (setsWonAlready === setsNeededToWin - 1) {
         return { text: "MATCH POINT", bg: 'bg-rose-600 animate-pulse text-white' };
       }
       return { text: "GAME POINT", bg: 'bg-indigo-600 text-white' };
     }
 
     // Deuce detection
-    const isDeuce = currentP1Score >= target - 1 && currentP2Score >= target - 1 && Math.abs(currentP1Score - currentP2Score) < 2;
+    const diffNeeded = isTableTennis ? 3 : 2;
+    const isDeuce = currentP1Score >= target - 1 && currentP2Score >= target - 1 && Math.abs(currentP1Score - currentP2Score) < diffNeeded;
     if (isDeuce) {
-      return { text: "DEUCE PLAY", bg: 'bg-amber-600 animate-pulse text-white' };
+      return { text: isTableTennis ? "WIN BY 3 PLAY" : "DEUCE PLAY", bg: 'bg-amber-600 animate-pulse text-white' };
     }
 
     return null;
@@ -326,7 +352,7 @@ export default function OBSTicker({
   let p1SetsWon = 0;
   let p2SetsWon = 0;
   const setResults: string[] = [];
-  for (let i = 1; i <= 3; i++) {
+  for (let i = 1; i <= maxSets; i++) {
     const p1Val = s[`p1g${i}`] || 0;
     const p2Val = s[`p2g${i}`] || 0;
     const done = isSetFinished(p1Val, p2Val, target);
@@ -341,7 +367,7 @@ export default function OBSTicker({
   }
 
   // Active status text
-  const isMatchFinished = p1SetsWon >= 2 || p2SetsWon >= 2 || fixture.status === 'completed';
+  const isMatchFinished = p1SetsWon >= setsNeededToWin || p2SetsWon >= setsNeededToWin || fixture.status === 'completed';
 
   return (
     <div 

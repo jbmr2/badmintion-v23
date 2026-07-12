@@ -694,10 +694,14 @@ export default function GroupManager({
       let l2 = playerId ? playerL2Map[playerId] : undefined;
       let l1 = playerId ? playerL1Map[playerId] : undefined;
       
-      // 2. If not found, try finding by name (case-insensitive fallback)
+      // 2. If not found, try finding by name (case-insensitive robust fallback)
       if (!l1 && !l2 && name) {
         const normalized = name.trim().toLowerCase();
-        const found = allRootsPlayers.find(ap => ap.name && ap.name.trim().toLowerCase() === normalized);
+        const found = allRootsPlayers.find(ap => {
+          if (!ap.name) return false;
+          const apName = ap.name.trim().toLowerCase();
+          return apName === normalized || apName.includes(normalized) || normalized.includes(apName);
+        });
         if (found) {
           l1 = found.level1Name || found.parentName;
           l2 = found.level2Name || found.chapterName;

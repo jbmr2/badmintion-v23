@@ -42,6 +42,7 @@ export default function RefereePanel({ tournamentId, userRole = 'user' }: Refere
   const [matches, setMatches] = useState<any[]>([]);
   const [courts, setCourts] = useState<string[]>(['Court 1', 'Court 2', 'Court 3', 'Court 4', 'Court 5', 'Court 6']);
   const [loading, setLoading] = useState(true);
+  const [sport, setSport] = useState<string>('');
 
   // Search & Filter State
   const [search, setSearch] = useState('');
@@ -101,6 +102,9 @@ export default function RefereePanel({ tournamentId, userRole = 'user' }: Refere
       (snapshot) => {
         if (snapshot.exists()) {
           const data = snapshot.data();
+          if (data && data.sport) {
+            setSport(data.sport);
+          }
           if (data && data.courts && Array.isArray(data.courts) && data.courts.length > 0) {
             setCourts(data.courts);
           }
@@ -126,26 +130,30 @@ export default function RefereePanel({ tournamentId, userRole = 'user' }: Refere
       setCompletedSetPopup(null);
       
       // Auto detect active set index
-      const s = activeFixture.scores || { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0 };
+      const isTableTennis = sport === 'table_tennis';
+      const maxSets = isTableTennis ? 5 : 3;
+      const s = activeFixture.scores || { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0, p1g4: 0, p2g4: 0, p1g5: 0, p2g5: 0 };
       const target = Number(activeFixture.pointsTarget) || (activeFixture.matchType === 'league' ? 15 : 21);
       
-      const g1Done = isSetFinished(s.p1g1, s.p2g1, target);
-      const g2Done = isSetFinished(s.p1g2, s.p2g2, target);
-      
-      if (!g1Done) {
-        setCurrentSetIndex(1);
-      } else if (!g2Done) {
-        setCurrentSetIndex(2);
-      } else {
-        setCurrentSetIndex(3);
+      let detectedIndex = 1;
+      for (let i = 1; i < maxSets; i++) {
+        if (isSetFinished(s[`p1g${i}`], s[`p2g${i}`], target)) {
+          detectedIndex = i + 1;
+        } else {
+          break;
+        }
       }
+      setCurrentSetIndex(detectedIndex);
     }
   }, [activeFixtureId]);
 
   // Check if current set has finished to prompt starting the next set
   useEffect(() => {
     if (!activeFixture) return;
-    const s = activeFixture.scores || { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0 };
+    const isTableTennis = sport === 'table_tennis';
+    const maxSets = isTableTennis ? 5 : 3;
+    const winSetsNeeded = isTableTennis ? 3 : 2;
+    const s = activeFixture.scores || { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0, p1g4: 0, p2g4: 0, p1g5: 0, p2g5: 0 };
     const p1 = s[`p1g${currentSetIndex}`] || 0;
     const p2 = s[`p2g${currentSetIndex}`] || 0;
     const target = pointsTarget;
@@ -154,7 +162,7 @@ export default function RefereePanel({ tournamentId, userRole = 'user' }: Refere
       // Find how many sets are finished in total
       let p1Sets = 0;
       let p2Sets = 0;
-      for (let num = 1; num <= 3; num++) {
+      for (let num = 1; num <= maxSets; num++) {
         const sp1 = s[`p1g${num}`] || 0;
         const sp2 = s[`p2g${num}`] || 0;
         if (isSetFinished(sp1, sp2, target)) {
@@ -162,7 +170,7 @@ export default function RefereePanel({ tournamentId, userRole = 'user' }: Refere
           else p2Sets++;
         }
       }
-      const isMatchOver = p1Sets >= 2 || p2Sets >= 2;
+      const isMatchOver = p1Sets >= winSetsNeeded || p2Sets >= winSetsNeeded;
       
       // Show prompt if we have not prompted for this set yet
       if (lastPromptedSet !== currentSetIndex) {
@@ -170,20 +178,22 @@ export default function RefereePanel({ tournamentId, userRole = 'user' }: Refere
           setIndex: currentSetIndex,
           winnerName: p1 > p2 ? activeFixture.player1Name : activeFixture.player2Name,
           scoreStr: `${Math.max(p1, p2)} - ${Math.min(p1, p2)}`,
-          nextSetIndex: currentSetIndex < 3 ? currentSetIndex + 1 : 3,
+          nextSetIndex: currentSetIndex < maxSets ? currentSetIndex + 1 : maxSets,
           isMatchOver: isMatchOver
         });
         setLastPromptedSet(currentSetIndex);
       }
     }
-  }, [activeFixture?.scores, currentSetIndex, pointsTarget, lastPromptedSet, activeFixture]);
+  }, [activeFixture?.scores, currentSetIndex, pointsTarget, lastPromptedSet, activeFixture, sport]);
 
-  // Helper to check if a set is completed by standard badminton rules
+  // Helper to check if a set is completed by standard rules
   function isSetFinished(p1: number, p2: number, target: number) {
     const minTarget = target || 21;
+    const isTableTennis = sport === 'table_tennis';
+    const diffNeeded = isTableTennis ? 3 : 2;
     if (p1 >= minTarget || p2 >= minTarget) {
-      if (Math.abs(p1 - p2) >= 2) return true;
-      if (p1 === 30 || p2 === 30) return true;
+      if (Math.abs(p1 - p2) >= diffNeeded) return true;
+      if (!isTableTennis && (p1 === 30 || p2 === 30)) return true;
     }
     return false;
   }
@@ -194,6 +204,8 @@ export default function RefereePanel({ tournamentId, userRole = 'user' }: Refere
     const p1 = s[`p1g${currentSetIndex}`] || 0;
     const p2 = s[`p2g${currentSetIndex}`] || 0;
     const target = pointsTarget;
+    const isTableTennis = sport === 'table_tennis';
+    const diffNeeded = isTableTennis ? 3 : 2;
 
     if (isSetFinished(p1, p2, target)) {
       const winnerName = p1 > p2 ? activeFixture.player1Name : activeFixture.player2Name;
@@ -204,14 +216,14 @@ export default function RefereePanel({ tournamentId, userRole = 'user' }: Refere
     }
 
     if (p1 >= target - 1 && p2 >= target - 1) {
-      if (p1 === 29 && p2 === 29) {
+      if (!isTableTennis && p1 === 29 && p2 === 29) {
         return {
           text: `⚡ Golden Point! First to 30 points wins Set ${currentSetIndex}.`,
           className: 'bg-rose-950/80 text-rose-400 border border-rose-800/40 animate-pulse'
         };
       }
       return {
-        text: `⚖️ Deuce! A player must lead by 2 clear points to win Set ${currentSetIndex} (Limit: 30).`,
+        text: `⚖️ Deuce! A player must lead by ${diffNeeded} clear points to win Set ${currentSetIndex}${isTableTennis ? '' : ' (Limit: 30)'}.`,
         className: 'bg-amber-950/80 text-amber-400 border border-amber-800/40'
       };
     }
@@ -225,7 +237,9 @@ export default function RefereePanel({ tournamentId, userRole = 'user' }: Refere
     }
 
     return {
-      text: `🏸 Set ${currentSetIndex} in Progress • First to ${target} (Win by 2, capped at 30)`,
+      text: isTableTennis 
+        ? `🏓 Set ${currentSetIndex} in Progress • First to ${target} (Win by 3)`
+        : `🏸 Set ${currentSetIndex} in Progress • First to ${target} (Win by 2, capped at 30)`,
       className: 'bg-slate-800/50 text-slate-300 border border-slate-700/50'
     };
   };
@@ -253,6 +267,34 @@ export default function RefereePanel({ tournamentId, userRole = 'user' }: Refere
       }
     } catch (e) {
       console.error("Error adjusting team points:", e);
+    }
+  };
+
+  // Live scoring direct manual edit
+  const setDirectScore = async (field: string, newVal: number) => {
+    if (!activeFixture) return;
+    if (!activeFixture.court) {
+      alert("Assigning a court is mandatory before you can enter scores.");
+      return;
+    }
+    const currentScores = activeFixture.scores || { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0, p1g4: 0, p2g4: 0, p1g5: 0, p2g5: 0 };
+    
+    const validatedVal = Math.max(0, Math.min(30, newVal));
+
+    const updatedScores = {
+      ...currentScores,
+      [field]: validatedVal
+    };
+
+    const updatedStatus = activeFixture.status === 'completed' ? 'completed' : 'live';
+
+    try {
+      await updateDoc(doc(db, `tournaments/${tournamentId}/fixtures`, activeFixture.id), {
+        scores: updatedScores,
+        status: updatedStatus
+      });
+    } catch (error) {
+      console.error("Error saving manual score update:", error);
     }
   };
 
@@ -330,7 +372,7 @@ export default function RefereePanel({ tournamentId, userRole = 'user' }: Refere
       // 2. Update fixture doc
       await updateDoc(doc(db, `tournaments/${tournamentId}/fixtures`, activeFixture.id), {
         status: 'pending',
-        scores: { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0 }
+        scores: { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0, p1g4: 0, p2g4: 0, p1g5: 0, p2g5: 0 }
       });
       
       setCurrentSetIndex(1);
@@ -348,31 +390,24 @@ export default function RefereePanel({ tournamentId, userRole = 'user' }: Refere
       alert("Assigning a court is mandatory before you can enter scores.");
       return;
     }
-    const s = activeFixture.scores || { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0 };
+    const isTableTennis = sport === 'table_tennis';
+    const maxSets = isTableTennis ? 5 : 3;
+    const winSetsNeeded = isTableTennis ? 3 : 2;
+    const s = activeFixture.scores || { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0, p1g4: 0, p2g4: 0, p1g5: 0, p2g5: 0 };
     
     // Validate if enough sets are finished to determine a winner
     const target = pointsTarget;
-    const g1Done = isSetFinished(s.p1g1, s.p2g1, target);
-    const g2Done = isSetFinished(s.p1g2, s.p2g2, target);
-    const g3Done = isSetFinished(s.p1g3, s.p2g3, target);
-
     let p1Games = 0;
     let p2Games = 0;
 
-    if (g1Done) {
-      if (s.p1g1 > s.p2g1) p1Games++;
-      else p2Games++;
+    for (let i = 1; i <= maxSets; i++) {
+      const p1S = s[`p1g${i}`] || 0;
+      const p2S = s[`p2g${i}`] || 0;
+      if (isSetFinished(p1S, p2S, target)) {
+        if (p1S > p2S) p1Games++;
+        else p2Games++;
+      }
     }
-    if (g2Done) {
-      if (s.p1g2 > s.p2g2) p1Games++;
-      else p2Games++;
-    }
-    if (g3Done) {
-      if (s.p1g3 > s.p2g3) p1Games++;
-      else p2Games++;
-    }
-
-    const minGamesNeeded = activeFixture.matchType === 'knockout' ? 2 : 1; // standard matches usually best of 3
 
     if (p1Games === 0 && p2Games === 0) {
       alert("Please score at least one completed set before finalizing.");
@@ -460,12 +495,14 @@ export default function RefereePanel({ tournamentId, userRole = 'user' }: Refere
 
     setSaving(true);
     const target = pointsTarget;
+    const isTableTennis = sport === 'table_tennis';
+    const winSetsNeeded = isTableTennis ? 3 : 2;
     const s = winnerKey === 'player1'
-      ? { p1g1: target, p2g1: 0, p1g2: target, p2g2: 0, p1g3: 0, p2g3: 0 }
-      : { p1g1: 0, p2g1: target, p1g2: 0, p2g2: target, p1g3: 0, p2g3: 0 };
+      ? { p1g1: target, p2g1: 0, p1g2: target, p2g2: 0, p1g3: isTableTennis ? target : 0, p2g3: 0, p1g4: 0, p2g4: 0, p1g5: 0, p2g5: 0 }
+      : { p1g1: 0, p2g1: target, p1g2: 0, p2g2: target, p1g3: 0, p2g3: isTableTennis ? target : 0, p1g4: 0, p2g4: 0, p1g5: 0, p2g5: 0 };
 
-    const p1Games = winnerKey === 'player1' ? 2 : 0;
-    const p2Games = winnerKey === 'player2' ? 2 : 0;
+    const p1Games = winnerKey === 'player1' ? winSetsNeeded : 0;
+    const p2Games = winnerKey === 'player2' ? winSetsNeeded : 0;
 
     try {
       const isDoublesMatch = !!(activeFixture.isDoubles || activeFixture.player1aId || activeFixture.player1bId || activeFixture.player2aId || activeFixture.player2bId);
@@ -722,7 +759,7 @@ export default function RefereePanel({ tournamentId, userRole = 'user' }: Refere
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                 {filteredFixtures.map(fixture => {
-                  const s = fixture.scores || { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0 };
+                  const s = fixture.scores || { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0, p1g4: 0, p2g4: 0, p1g5: 0, p2g5: 0 };
                   const target = Number(fixture.pointsTarget) || (fixture.matchType === 'league' ? 15 : 21);
                   return (
                     <div 
@@ -753,15 +790,26 @@ export default function RefereePanel({ tournamentId, userRole = 'user' }: Refere
                             )
                           ) : (
                             <div className="flex items-center gap-1.5 text-xs font-mono font-bold text-slate-500">
-                              <span className={s.p1g1 > s.p2g1 && isSetFinished(s.p1g1, s.p2g1, target) ? 'text-emerald-500 font-black' : ''}>{s.p1g1}</span>
-                              <span>•</span>
-                              <span className={s.p1g2 > s.p2g2 && isSetFinished(s.p1g2, s.p2g2, target) ? 'text-emerald-500 font-black' : ''}>{s.p1g2}</span>
-                              {isSetFinished(s.p1g2, s.p2g2, target) && (
-                                <>
-                                  <span>•</span>
-                                  <span className={s.p1g3 > s.p2g3 && isSetFinished(s.p1g3, s.p2g3, target) ? 'text-emerald-500 font-black' : ''}>{s.p1g3}</span>
-                                </>
-                              )}
+                              {[1, 2, 3, 4, 5].map((setNum, idx) => {
+                                const isTableTennis = sport === 'table_tennis';
+                                const maxSets = isTableTennis ? 5 : 3;
+                                if (setNum > maxSets) return null;
+                                
+                                const p1 = s[`p1g${setNum}`] || 0;
+                                const p2 = s[`p2g${setNum}`] || 0;
+                                
+                                // Show sets if it's set 1 or set 2, OR if they have been played/finished
+                                if (setNum > 2 && p1 === 0 && p2 === 0) return null;
+                                
+                                const isWinner = p1 > p2 && isSetFinished(p1, p2, target);
+                                
+                                return (
+                                  <span key={setNum} className="flex items-center gap-1.5">
+                                    {idx > 0 && <span>•</span>}
+                                    <span className={isWinner ? 'text-emerald-500 font-black' : ''}>{p1}</span>
+                                  </span>
+                                );
+                              })}
                             </div>
                           )}
                         </div>
@@ -779,15 +827,25 @@ export default function RefereePanel({ tournamentId, userRole = 'user' }: Refere
                             )
                           ) : (
                             <div className="flex items-center gap-1.5 text-xs font-mono font-bold text-slate-500">
-                              <span className={s.p2g1 > s.p1g1 && isSetFinished(s.p1g1, s.p2g1, target) ? 'text-emerald-500 font-black' : ''}>{s.p2g1}</span>
-                              <span>•</span>
-                              <span className={s.p2g2 > s.p1g2 && isSetFinished(s.p1g2, s.p2g2, target) ? 'text-emerald-500 font-black' : ''}>{s.p2g2}</span>
-                              {isSetFinished(s.p1g2, s.p2g2, target) && (
-                                <>
-                                  <span>•</span>
-                                  <span className={s.p2g3 > s.p1g3 && isSetFinished(s.p1g3, s.p2g3, target) ? 'text-emerald-500 font-black' : ''}>{s.p2g3}</span>
-                                </>
-                              )}
+                              {[1, 2, 3, 4, 5].map((setNum, idx) => {
+                                const isTableTennis = sport === 'table_tennis';
+                                const maxSets = isTableTennis ? 5 : 3;
+                                if (setNum > maxSets) return null;
+                                
+                                const p1 = s[`p1g${setNum}`] || 0;
+                                const p2 = s[`p2g${setNum}`] || 0;
+                                
+                                if (setNum > 2 && p1 === 0 && p2 === 0) return null;
+                                
+                                const isWinner = p2 > p1 && isSetFinished(p1, p2, target);
+                                
+                                return (
+                                  <span key={setNum} className="flex items-center gap-1.5">
+                                    {idx > 0 && <span>•</span>}
+                                    <span className={isWinner ? 'text-emerald-500 font-black' : ''}>{p2}</span>
+                                  </span>
+                                );
+                              })}
                             </div>
                           )}
                         </div>
@@ -881,7 +939,7 @@ export default function RefereePanel({ tournamentId, userRole = 'user' }: Refere
                 {/* Active Set indicator and status */}
                 <div className="flex justify-between items-center mb-4">
                   <span className="text-xs font-extrabold text-slate-400 tracking-wider uppercase">
-                    {activeFixture?.groupName || "Tournament Pool"} • Best of 3 Sets
+                    {activeFixture?.groupName || "Tournament Pool"} • Best of {sport === 'table_tennis' ? 5 : 3} Sets
                   </span>
                   {getStatusBadge(activeFixture?.status || 'pending')}
                 </div>
@@ -937,15 +995,35 @@ export default function RefereePanel({ tournamentId, userRole = 'user' }: Refere
                             <span className="text-[9px] font-bold text-slate-500 uppercase mt-0.5">{canScore ? "TAP TO ADD" : "READ ONLY"}</span>
                           </button>
 
-                          <div className="flex gap-2">
-                            <button
-                              onClick={() => handleScoreChange(fieldName, -1)}
-                              disabled={!canScore}
-                              className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white transition disabled:opacity-50 disabled:cursor-not-allowed"
-                              title="Subtract Point"
-                            >
-                              <Minus className="w-4 h-4" />
-                            </button>
+                          <div className="flex flex-col items-center gap-3">
+                            <div className="flex gap-2">
+                              <button
+                                onClick={() => handleScoreChange(fieldName, -1)}
+                                disabled={!canScore}
+                                className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white transition disabled:opacity-50 disabled:cursor-not-allowed"
+                                title="Subtract Point"
+                              >
+                                <Minus className="w-4 h-4" />
+                              </button>
+                            </div>
+
+                            {canScore && (
+                              <div className="flex flex-col items-center gap-1">
+                                <span className="text-[8px] text-slate-500 font-extrabold uppercase tracking-widest">Type Score</span>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  max="30"
+                                  value={currentScore}
+                                  onChange={(e) => {
+                                    const val = parseInt(e.target.value, 10);
+                                    setDirectScore(fieldName, isNaN(val) ? 0 : val);
+                                  }}
+                                  disabled={activeFixture?.status === 'completed'}
+                                  className="w-14 h-7 text-center rounded bg-slate-800 border border-slate-700 text-white font-mono text-xs font-black focus:ring-1 focus:ring-indigo-500 focus:outline-none focus:border-indigo-500 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                                />
+                              </div>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -986,15 +1064,35 @@ export default function RefereePanel({ tournamentId, userRole = 'user' }: Refere
                             <span className="text-[9px] font-bold text-slate-500 uppercase mt-0.5">{canScore ? "TAP TO ADD" : "READ ONLY"}</span>
                           </button>
 
-                          <div className="flex gap-2">
-                            <button
-                              onClick={() => handleScoreChange(fieldName, -1)}
-                              disabled={!canScore}
-                              className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white transition disabled:opacity-50 disabled:cursor-not-allowed"
-                              title="Subtract Point"
-                            >
-                              <Minus className="w-4 h-4" />
-                            </button>
+                          <div className="flex flex-col items-center gap-3">
+                            <div className="flex gap-2">
+                              <button
+                                onClick={() => handleScoreChange(fieldName, -1)}
+                                disabled={!canScore}
+                                className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white transition disabled:opacity-50 disabled:cursor-not-allowed"
+                                title="Subtract Point"
+                              >
+                                <Minus className="w-4 h-4" />
+                              </button>
+                            </div>
+
+                            {canScore && (
+                              <div className="flex flex-col items-center gap-1">
+                                <span className="text-[8px] text-slate-500 font-extrabold uppercase tracking-widest">Type Score</span>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  max="30"
+                                  value={currentScore}
+                                  onChange={(e) => {
+                                    const val = parseInt(e.target.value, 10);
+                                    setDirectScore(fieldName, isNaN(val) ? 0 : val);
+                                  }}
+                                  disabled={activeFixture?.status === 'completed'}
+                                  className="w-14 h-7 text-center rounded bg-slate-800 border border-slate-700 text-white font-mono text-xs font-black focus:ring-1 focus:ring-indigo-500 focus:outline-none focus:border-indigo-500 [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                                />
+                              </div>
+                            )}
                           </div>
                         </div>
                       </div>
@@ -1042,51 +1140,62 @@ export default function RefereePanel({ tournamentId, userRole = 'user' }: Refere
                   <Trophy className="w-3.5 h-3.5 text-slate-400" /> Match Summary Table
                 </h4>
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs border-collapse">
-                    <thead>
-                      <tr className="border-b border-slate-100 text-slate-400 font-extrabold">
-                        <th className="pb-2">PLAYER</th>
-                        <th className="pb-2 text-center">SET 1</th>
-                        <th className="pb-2 text-center">SET 2</th>
-                        <th className="pb-2 text-center">SET 3</th>
-                        <th className="pb-2 text-center bg-slate-50 rounded-t-lg">SETS WON</th>
-                      </tr>
-                    </thead>
-                    <tbody className="font-bold text-slate-700">
-                      <tr className="border-b border-slate-50">
-                        <td className="py-2.5 truncate max-w-[150px]">{activeFixture?.player1Name}</td>
-                        <td className="text-center py-2.5 font-mono">{activeFixture?.scores?.p1g1 || 0}</td>
-                        <td className="text-center py-2.5 font-mono">{activeFixture?.scores?.p1g2 || 0}</td>
-                        <td className="text-center py-2.5 font-mono">{activeFixture?.scores?.p1g3 || 0}</td>
-                        <td className="text-center py-2.5 font-mono text-indigo-600 bg-slate-50/50">
-                          {(() => {
-                            let sets = 0;
-                            const s = activeFixture?.scores || { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0 };
-                            if (isSetFinished(s.p1g1, s.p2g1, pointsTarget) && s.p1g1 > s.p2g1) sets++;
-                            if (isSetFinished(s.p1g2, s.p2g2, pointsTarget) && s.p1g2 > s.p2g2) sets++;
-                            if (isSetFinished(s.p1g3, s.p2g3, pointsTarget) && s.p1g3 > s.p2g3) sets++;
-                            return sets;
-                          })()}
-                        </td>
-                      </tr>
-                      <tr>
-                        <td className="py-2.5 truncate max-w-[150px]">{activeFixture?.player2Name}</td>
-                        <td className="text-center py-2.5 font-mono">{activeFixture?.scores?.p2g1 || 0}</td>
-                        <td className="text-center py-2.5 font-mono">{activeFixture?.scores?.p2g2 || 0}</td>
-                        <td className="text-center py-2.5 font-mono">{activeFixture?.scores?.p2g3 || 0}</td>
-                        <td className="text-center py-2.5 font-mono text-indigo-600 bg-slate-50/50 rounded-b-lg">
-                          {(() => {
-                            let sets = 0;
-                            const s = activeFixture?.scores || { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0 };
-                            if (isSetFinished(s.p1g1, s.p2g1, pointsTarget) && s.p2g1 > s.p1g1) sets++;
-                            if (isSetFinished(s.p1g2, s.p2g2, pointsTarget) && s.p2g2 > s.p1g2) sets++;
-                            if (isSetFinished(s.p1g3, s.p2g3, pointsTarget) && s.p2g3 > s.p1g3) sets++;
-                            return sets;
-                          })()}
-                        </td>
-                      </tr>
-                    </tbody>
-                  </table>
+                  {(() => {
+                    const isTableTennis = sport === 'table_tennis';
+                    const maxSets = isTableTennis ? 5 : 3;
+                    const setNumbers = Array.from({ length: maxSets }, (_, i) => i + 1);
+                    return (
+                      <table className="w-full text-left text-xs border-collapse">
+                        <thead>
+                          <tr className="border-b border-slate-100 text-slate-400 font-extrabold">
+                            <th className="pb-2">PLAYER</th>
+                            {setNumbers.map(n => (
+                              <th key={n} className="pb-2 text-center">SET {n}</th>
+                            ))}
+                            <th className="pb-2 text-center bg-slate-50 rounded-t-lg">SETS WON</th>
+                          </tr>
+                        </thead>
+                        <tbody className="font-bold text-slate-700">
+                          <tr className="border-b border-slate-50">
+                            <td className="py-2.5 truncate max-w-[150px]">{activeFixture?.player1Name}</td>
+                            {setNumbers.map(n => (
+                              <td key={n} className="text-center py-2.5 font-mono">{activeFixture?.scores?.[`p1g${n}`] || 0}</td>
+                            ))}
+                            <td className="text-center py-2.5 font-mono text-indigo-600 bg-slate-50/50">
+                              {(() => {
+                                let sets = 0;
+                                const s = activeFixture?.scores || {};
+                                setNumbers.forEach(n => {
+                                  const p1 = s[`p1g${n}`] || 0;
+                                  const p2 = s[`p2g${n}`] || 0;
+                                  if (isSetFinished(p1, p2, pointsTarget) && p1 > p2) sets++;
+                                });
+                                return sets;
+                              })()}
+                            </td>
+                          </tr>
+                          <tr>
+                            <td className="py-2.5 truncate max-w-[150px]">{activeFixture?.player2Name}</td>
+                            {setNumbers.map(n => (
+                              <td key={n} className="text-center py-2.5 font-mono">{activeFixture?.scores?.[`p2g${n}`] || 0}</td>
+                            ))}
+                            <td className="text-center py-2.5 font-mono text-indigo-600 bg-slate-50/50 rounded-b-lg">
+                              {(() => {
+                                let sets = 0;
+                                const s = activeFixture?.scores || {};
+                                setNumbers.forEach(n => {
+                                  const p1 = s[`p1g${n}`] || 0;
+                                  const p2 = s[`p2g${n}`] || 0;
+                                  if (isSetFinished(p1, p2, pointsTarget) && p2 > p1) sets++;
+                                });
+                                return sets;
+                              })()}
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    );
+                  })()}
                 </div>
               </div>
 

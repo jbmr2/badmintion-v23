@@ -78,6 +78,10 @@ export default function FixtureManager({
   const [scP2g2, setScP2g2] = useState('0');
   const [scP1g3, setScP1g3] = useState('0');
   const [scP2g3, setScP2g3] = useState('0');
+  const [scP1g4, setScP1g4] = useState('0');
+  const [scP2g4, setScP2g4] = useState('0');
+  const [scP1g5, setScP1g5] = useState('0');
+  const [scP2g5, setScP2g5] = useState('0');
   const [scoringStatus, setScoringStatus] = useState<'pending' | 'live' | 'completed'>('completed');
   const [isWalkover, setIsWalkover] = useState(false);
   const [walkoverWinner, setWalkoverWinner] = useState<'player1' | 'player2'>('player1');
@@ -664,10 +668,14 @@ export default function FixtureManager({
     setScP2g2(String(fixture.scores?.p2g2 || 0));
     setScP1g3(String(fixture.scores?.p1g3 || 0));
     setScP2g3(String(fixture.scores?.p2g3 || 0));
+    setScP1g4(String(fixture.scores?.p1g4 || 0));
+    setScP2g4(String(fixture.scores?.p2g4 || 0));
+    setScP1g5(String(fixture.scores?.p1g5 || 0));
+    setScP2g5(String(fixture.scores?.p2g5 || 0));
     setScoringStatus(fixture.status || 'completed');
     setIsWalkover(!!fixture.isWalkover);
     setWalkoverWinner(fixture.walkoverWinner || 'player1');
-    setScoringPointsTarget(String(fixture.pointsTarget || '15'));
+    setScoringPointsTarget(String(fixture.pointsTarget || (tournamentInfo?.sport === 'table_tennis' ? '11' : '15')));
   };
 
   const handleSaveScores = async () => {
@@ -675,7 +683,8 @@ export default function FixtureManager({
     try {
       setIsGenerating(true);
       const fixtureId = scoringFixture.id;
-      const target = Number(scoringPointsTarget) || Number(scoringFixture.pointsTarget) || (scoringFixture.matchType === 'league' ? 15 : 21);
+      const isTableTennis = tournamentInfo?.sport === 'table_tennis';
+      const target = Number(scoringPointsTarget) || Number(scoringFixture.pointsTarget) || (isTableTennis ? 11 : (scoringFixture.matchType === 'league' ? 15 : 21));
 
       let s = {
         p1g1: Number(scP1g1) || 0,
@@ -684,16 +693,36 @@ export default function FixtureManager({
         p2g2: Number(scP2g2) || 0,
         p1g3: Number(scP1g3) || 0,
         p2g3: Number(scP2g3) || 0,
+        p1g4: Number(scP1g4) || 0,
+        p2g4: Number(scP2g4) || 0,
+        p1g5: Number(scP1g5) || 0,
+        p2g5: Number(scP2g5) || 0,
       };
 
+      const maxSets = isTableTennis ? 5 : 3;
+      const winSetsNeeded = isTableTennis ? 3 : 2;
+
       if (isWalkover) {
-        s = walkoverWinner === 'player1'
-          ? { p1g1: target, p2g1: 0, p1g2: target, p2g2: 0, p1g3: 0, p2g3: 0 }
-          : { p1g1: 0, p2g1: target, p1g2: 0, p2g2: target, p1g3: 0, p2g3: 0 };
+        s = { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0, p1g4: 0, p2g4: 0, p1g5: 0, p2g5: 0 };
+        for (let i = 1; i <= winSetsNeeded; i++) {
+          if (walkoverWinner === 'player1') {
+            s[`p1g${i}`] = target;
+          } else {
+            s[`p2g${i}`] = target;
+          }
+        }
       }
 
-      const p1Games = (s.p1g1 > s.p2g1 ? 1 : 0) + (s.p1g2 > s.p2g2 ? 1 : 0) + (s.p1g3 > s.p2g3 ? 1 : 0);
-      const p2Games = (s.p2g1 > s.p1g1 ? 1 : 0) + (s.p2g2 > s.p1g2 ? 1 : 0) + (s.p2g3 > s.p1g3 ? 1 : 0);
+      let p1Games = 0;
+      let p2Games = 0;
+      for (let i = 1; i <= maxSets; i++) {
+        const p1 = s[`p1g${i}`] || 0;
+        const p2 = s[`p2g${i}`] || 0;
+        if (p1 > 0 || p2 > 0) {
+          if (p1 > p2) p1Games++;
+          else if (p2 > p1) p2Games++;
+        }
+      }
       const computedWinner = p1Games > p2Games ? 'player1' : 'player2';
 
       const isDoublesMatch = !!(scoringFixture.isDoubles || scoringFixture.player1aId || scoringFixture.player1bId || scoringFixture.player2aId || scoringFixture.player2bId);
@@ -884,10 +913,14 @@ export default function FixtureManager({
       let l2 = playerId ? playerL2Map[playerId] : undefined;
       let l1 = playerId ? playerL1Map[playerId] : undefined;
       
-      // 2. If not found, try finding by name (case-insensitive fallback)
+      // 2. If not found, try finding by name (case-insensitive robust fallback)
       if (!l1 && !l2 && name) {
         const normalized = name.trim().toLowerCase();
-        const found = allRootsPlayers.find(ap => ap.name && ap.name.trim().toLowerCase() === normalized);
+        const found = allRootsPlayers.find(ap => {
+          if (!ap.name) return false;
+          const apName = ap.name.trim().toLowerCase();
+          return apName === normalized || apName.includes(normalized) || normalized.includes(apName);
+        });
         if (found) {
           l1 = found.level1Name;
           l2 = found.level2Name;
@@ -1615,11 +1648,17 @@ export default function FixtureManager({
                                   </div>
                                   {f.scores && (f.status === 'completed' || f.status === 'live') ? (
                                     <div className="flex gap-0.5 shrink-0 items-center">
-                                      <span className={`w-5 h-5 rounded flex items-center justify-center font-mono text-[10px] font-black ${f.scores.p1g1 > f.scores.p2g1 ? 'bg-indigo-100 text-indigo-700 border border-indigo-200/50 font-black' : 'bg-slate-50 text-slate-400 border border-slate-100'}`}>{f.scores.p1g1}</span>
-                                      <span className={`w-5 h-5 rounded flex items-center justify-center font-mono text-[10px] font-black ${f.scores.p1g2 > f.scores.p2g2 ? 'bg-indigo-100 text-indigo-700 border border-indigo-200/50 font-black' : 'bg-slate-50 text-slate-400 border border-slate-100'}`}>{f.scores.p1g2}</span>
-                                      {(f.scores.p1g3 > 0 || f.scores.p2g3 > 0) && (
-                                        <span className={`w-5 h-5 rounded flex items-center justify-center font-mono text-[10px] font-black ${f.scores.p1g3 > f.scores.p2g3 ? 'bg-indigo-100 text-indigo-700 border border-indigo-200/50 font-black' : 'bg-slate-50 text-slate-400 border border-slate-100'}`}>{f.scores.p1g3}</span>
-                                      )}
+                                      {[1, 2, 3, 4, 5].map((setNum) => {
+                                        const p1 = f.scores[`p1g${setNum}`] || 0;
+                                        const p2 = f.scores[`p2g${setNum}`] || 0;
+                                        const isTableTennis = tournamentInfo?.sport === 'table_tennis';
+                                        const maxSets = isTableTennis ? 5 : 3;
+                                        if (setNum > maxSets) return null;
+                                        if (setNum > 2 && p1 === 0 && p2 === 0) return null;
+                                        return (
+                                          <span key={setNum} className={`w-5 h-5 rounded flex items-center justify-center font-mono text-[10px] font-black ${p1 > p2 ? 'bg-indigo-100 text-indigo-700 border border-indigo-200/50 font-black' : 'bg-slate-50 text-slate-400 border border-slate-100'}`}>{p1}</span>
+                                        );
+                                      })}
                                     </div>
                                   ) : (
                                     <span className="text-[9px] text-slate-400 uppercase tracking-widest font-extrabold shrink-0 mt-0.5">T1</span>
@@ -1665,11 +1704,17 @@ export default function FixtureManager({
                                   </div>
                                   {f.scores && (f.status === 'completed' || f.status === 'live') ? (
                                     <div className="flex gap-0.5 shrink-0 items-center">
-                                      <span className={`w-5 h-5 rounded flex items-center justify-center font-mono text-[10px] font-black ${f.scores.p2g1 > f.scores.p1g1 ? 'bg-indigo-100 text-indigo-700 border border-indigo-200/50 font-black' : 'bg-slate-50 text-slate-400 border border-slate-100'}`}>{f.scores.p2g1}</span>
-                                      <span className={`w-5 h-5 rounded flex items-center justify-center font-mono text-[10px] font-black ${f.scores.p2g2 > f.scores.p1g2 ? 'bg-indigo-100 text-indigo-700 border border-indigo-200/50 font-black' : 'bg-slate-50 text-slate-400 border border-slate-100'}`}>{f.scores.p2g2}</span>
-                                      {(f.scores.p1g3 > 0 || f.scores.p2g3 > 0) && (
-                                        <span className={`w-5 h-5 rounded flex items-center justify-center font-mono text-[10px] font-black ${f.scores.p2g3 > f.scores.p1g3 ? 'bg-indigo-100 text-indigo-700 border border-indigo-200/50 font-black' : 'bg-slate-50 text-slate-400 border border-slate-100'}`}>{f.scores.p2g3}</span>
-                                      )}
+                                      {[1, 2, 3, 4, 5].map((setNum) => {
+                                        const p1 = f.scores[`p1g${setNum}`] || 0;
+                                        const p2 = f.scores[`p2g${setNum}`] || 0;
+                                        const isTableTennis = tournamentInfo?.sport === 'table_tennis';
+                                        const maxSets = isTableTennis ? 5 : 3;
+                                        if (setNum > maxSets) return null;
+                                        if (setNum > 2 && p1 === 0 && p2 === 0) return null;
+                                        return (
+                                          <span key={setNum} className={`w-5 h-5 rounded flex items-center justify-center font-mono text-[10px] font-black ${p2 > p1 ? 'bg-indigo-100 text-indigo-700 border border-indigo-200/50 font-black' : 'bg-slate-50 text-slate-400 border border-slate-100'}`}>{p2}</span>
+                                        );
+                                      })}
                                     </div>
                                   ) : (
                                     <span className="text-[9px] text-slate-400 uppercase tracking-widest font-extrabold shrink-0 mt-0.5">T2</span>
@@ -1698,11 +1743,17 @@ export default function FixtureManager({
                                   </div>
                                   {f.scores && (f.status === 'completed' || f.status === 'live') ? (
                                     <div className="flex gap-0.5 shrink-0 items-center">
-                                      <span className={`w-5 h-5 rounded flex items-center justify-center font-mono text-[10px] font-black ${f.scores.p1g1 > f.scores.p2g1 ? 'bg-indigo-100 text-indigo-700 border border-indigo-200/50 font-black' : 'bg-slate-50 text-slate-400 border border-slate-100'}`}>{f.scores.p1g1}</span>
-                                      <span className={`w-5 h-5 rounded flex items-center justify-center font-mono text-[10px] font-black ${f.scores.p1g2 > f.scores.p2g2 ? 'bg-indigo-100 text-indigo-700 border border-indigo-200/50 font-black' : 'bg-slate-50 text-slate-400 border border-slate-100'}`}>{f.scores.p1g2}</span>
-                                      {(f.scores.p1g3 > 0 || f.scores.p2g3 > 0) && (
-                                        <span className={`w-5 h-5 rounded flex items-center justify-center font-mono text-[10px] font-black ${f.scores.p1g3 > f.scores.p2g3 ? 'bg-indigo-100 text-indigo-700 border border-indigo-200/50 font-black' : 'bg-slate-50 text-slate-400 border border-slate-100'}`}>{f.scores.p1g3}</span>
-                                      )}
+                                      {[1, 2, 3, 4, 5].map((setNum) => {
+                                        const p1 = f.scores[`p1g${setNum}`] || 0;
+                                        const p2 = f.scores[`p2g${setNum}`] || 0;
+                                        const isTableTennis = tournamentInfo?.sport === 'table_tennis';
+                                        const maxSets = isTableTennis ? 5 : 3;
+                                        if (setNum > maxSets) return null;
+                                        if (setNum > 2 && p1 === 0 && p2 === 0) return null;
+                                        return (
+                                          <span key={setNum} className={`w-5 h-5 rounded flex items-center justify-center font-mono text-[10px] font-black ${p1 > p2 ? 'bg-indigo-100 text-indigo-700 border border-indigo-200/50 font-black' : 'bg-slate-50 text-slate-400 border border-slate-100'}`}>{p1}</span>
+                                        );
+                                      })}
                                     </div>
                                   ) : (
                                     <span className="text-[9px] text-slate-400 uppercase tracking-widest font-extrabold shrink-0 mt-0.5">P1</span>
@@ -1738,11 +1789,17 @@ export default function FixtureManager({
                                   </div>
                                   {f.scores && (f.status === 'completed' || f.status === 'live') ? (
                                     <div className="flex gap-0.5 shrink-0 items-center">
-                                      <span className={`w-5 h-5 rounded flex items-center justify-center font-mono text-[10px] font-black ${f.scores.p2g1 > f.scores.p1g1 ? 'bg-indigo-100 text-indigo-700 border border-indigo-200/50 font-black' : 'bg-slate-50 text-slate-400 border border-slate-100'}`}>{f.scores.p2g1}</span>
-                                      <span className={`w-5 h-5 rounded flex items-center justify-center font-mono text-[10px] font-black ${f.scores.p2g2 > f.scores.p1g2 ? 'bg-indigo-100 text-indigo-700 border border-indigo-200/50 font-black' : 'bg-slate-50 text-slate-400 border border-slate-100'}`}>{f.scores.p2g2}</span>
-                                      {(f.scores.p1g3 > 0 || f.scores.p2g3 > 0) && (
-                                        <span className={`w-5 h-5 rounded flex items-center justify-center font-mono text-[10px] font-black ${f.scores.p2g3 > f.scores.p1g3 ? 'bg-indigo-100 text-indigo-700 border border-indigo-200/50 font-black' : 'bg-slate-50 text-slate-400 border border-slate-100'}`}>{f.scores.p2g3}</span>
-                                      )}
+                                      {[1, 2, 3, 4, 5].map((setNum) => {
+                                        const p1 = f.scores[`p1g${setNum}`] || 0;
+                                        const p2 = f.scores[`p2g${setNum}`] || 0;
+                                        const isTableTennis = tournamentInfo?.sport === 'table_tennis';
+                                        const maxSets = isTableTennis ? 5 : 3;
+                                        if (setNum > maxSets) return null;
+                                        if (setNum > 2 && p1 === 0 && p2 === 0) return null;
+                                        return (
+                                          <span key={setNum} className={`w-5 h-5 rounded flex items-center justify-center font-mono text-[10px] font-black ${p2 > p1 ? 'bg-indigo-100 text-indigo-700 border border-indigo-200/50 font-black' : 'bg-slate-50 text-slate-400 border border-slate-100'}`}>{p2}</span>
+                                        );
+                                      })}
                                     </div>
                                   ) : (
                                     <span className="text-[9px] text-slate-400 uppercase tracking-widest font-extrabold shrink-0 mt-0.5">P2</span>
@@ -2025,93 +2082,150 @@ export default function FixtureManager({
               )}
 
               {/* Score Input Form */}
-              {!isWalkover && scoringStatus !== 'pending' && (
-                <div className="space-y-3.5 mb-5 border-t border-slate-100 pt-4">
-                  <div className="grid grid-cols-3 gap-2 text-center text-[10px] font-extrabold uppercase tracking-widest text-slate-400 mb-1">
-                    <span>Set 1</span>
-                    <span>Set 2</span>
-                    <span>Set 3 (If played)</span>
-                  </div>
+              {!isWalkover && scoringStatus !== 'pending' && (() => {
+                const isTableTennis = tournamentInfo?.sport === 'table_tennis';
+                return (
+                  <div className="space-y-3.5 mb-5 border-t border-slate-100 pt-4">
+                    <div className={`grid ${isTableTennis ? 'grid-cols-5' : 'grid-cols-3'} gap-2 text-center text-[10px] font-extrabold uppercase tracking-widest text-slate-400 mb-1`}>
+                      <span>Set 1</span>
+                      <span>Set 2</span>
+                      <span>Set 3 {!isTableTennis && "(If played)"}</span>
+                      {isTableTennis && (
+                        <>
+                          <span>Set 4</span>
+                          <span>Set 5</span>
+                        </>
+                      )}
+                    </div>
 
-                  {/* Team 1 Score Row */}
-                  <div className="bg-slate-50/50 border border-slate-100/80 rounded-2xl p-3">
-                    <span className="block text-[10px] font-extrabold text-indigo-600 uppercase tracking-wide mb-2 truncate">
-                      {scoringFixture.isDoubles ? `${scoringFixture.player1aName} & ${scoringFixture.player1bName}` : scoringFixture.player1Name}
-                    </span>
-                    <div className="grid grid-cols-3 gap-3">
-                      <div>
-                        <input 
-                          type="number"
-                          min="0"
-                          value={scP1g1}
-                          onChange={(e) => setScP1g1(e.target.value)}
-                          className="w-full text-center text-sm font-black text-slate-800 bg-white border border-slate-200 rounded-xl px-2 py-2 focus:border-indigo-500 outline-hidden transition font-mono"
-                          placeholder="0"
-                        />
+                    {/* Team 1 Score Row */}
+                    <div className="bg-slate-50/50 border border-slate-100/80 rounded-2xl p-3">
+                      <span className="block text-[10px] font-extrabold text-indigo-600 uppercase tracking-wide mb-2 truncate">
+                        {scoringFixture.isDoubles ? `${scoringFixture.player1aName} & ${scoringFixture.player1bName}` : scoringFixture.player1Name}
+                      </span>
+                      <div className={`grid ${isTableTennis ? 'grid-cols-5' : 'grid-cols-3'} gap-3`}>
+                        <div>
+                          <input 
+                            type="number"
+                            min="0"
+                            value={scP1g1}
+                            onChange={(e) => setScP1g1(e.target.value)}
+                            className="w-full text-center text-sm font-black text-slate-800 bg-white border border-slate-200 rounded-xl px-2 py-2 focus:border-indigo-500 outline-hidden transition font-mono"
+                            placeholder="0"
+                          />
+                        </div>
+                        <div>
+                          <input 
+                            type="number"
+                            min="0"
+                            value={scP1g2}
+                            onChange={(e) => setScP1g2(e.target.value)}
+                            className="w-full text-center text-sm font-black text-slate-800 bg-white border border-slate-200 rounded-xl px-2 py-2 focus:border-indigo-500 outline-hidden transition font-mono"
+                            placeholder="0"
+                          />
+                        </div>
+                        <div>
+                          <input 
+                            type="number"
+                            min="0"
+                            value={scP1g3}
+                            onChange={(e) => setScP1g3(e.target.value)}
+                            className="w-full text-center text-sm font-black text-slate-800 bg-white border border-slate-200 rounded-xl px-2 py-2 focus:border-indigo-500 outline-hidden transition font-mono"
+                            placeholder="0"
+                          />
+                        </div>
+                        {isTableTennis && (
+                          <>
+                            <div>
+                              <input 
+                                type="number"
+                                min="0"
+                                value={scP1g4}
+                                onChange={(e) => setScP1g4(e.target.value)}
+                                className="w-full text-center text-sm font-black text-slate-800 bg-white border border-slate-200 rounded-xl px-2 py-2 focus:border-indigo-500 outline-hidden transition font-mono"
+                                placeholder="0"
+                              />
+                            </div>
+                            <div>
+                              <input 
+                                type="number"
+                                min="0"
+                                value={scP1g5}
+                                onChange={(e) => setScP1g5(e.target.value)}
+                                className="w-full text-center text-sm font-black text-slate-800 bg-white border border-slate-200 rounded-xl px-2 py-2 focus:border-indigo-500 outline-hidden transition font-mono"
+                                placeholder="0"
+                              />
+                            </div>
+                          </>
+                        )}
                       </div>
-                      <div>
-                        <input 
-                          type="number"
-                          min="0"
-                          value={scP1g2}
-                          onChange={(e) => setScP1g2(e.target.value)}
-                          className="w-full text-center text-sm font-black text-slate-800 bg-white border border-slate-200 rounded-xl px-2 py-2 focus:border-indigo-500 outline-hidden transition font-mono"
-                          placeholder="0"
-                        />
-                      </div>
-                      <div>
-                        <input 
-                          type="number"
-                          min="0"
-                          value={scP1g3}
-                          onChange={(e) => setScP1g3(e.target.value)}
-                          className="w-full text-center text-sm font-black text-slate-800 bg-white border border-slate-200 rounded-xl px-2 py-2 focus:border-indigo-500 outline-hidden transition font-mono"
-                          placeholder="0"
-                        />
+                    </div>
+
+                    {/* Team 2 Score Row */}
+                    <div className="bg-slate-50/50 border border-slate-100/80 rounded-2xl p-3">
+                      <span className="block text-[10px] font-extrabold text-indigo-600 uppercase tracking-wide mb-2 truncate text-right">
+                        {scoringFixture.isDoubles ? `${scoringFixture.player2aName} & ${scoringFixture.player2bName}` : scoringFixture.player2Name}
+                      </span>
+                      <div className={`grid ${isTableTennis ? 'grid-cols-5' : 'grid-cols-3'} gap-3`}>
+                        <div>
+                          <input 
+                            type="number"
+                            min="0"
+                            value={scP2g1}
+                            onChange={(e) => setScP2g1(e.target.value)}
+                            className="w-full text-center text-sm font-black text-slate-800 bg-white border border-slate-200 rounded-xl px-2 py-2 focus:border-indigo-500 outline-hidden transition font-mono"
+                            placeholder="0"
+                          />
+                        </div>
+                        <div>
+                          <input 
+                            type="number"
+                            min="0"
+                            value={scP2g2}
+                            onChange={(e) => setScP2g2(e.target.value)}
+                            className="w-full text-center text-sm font-black text-slate-800 bg-white border border-slate-200 rounded-xl px-2 py-2 focus:border-indigo-500 outline-hidden transition font-mono"
+                            placeholder="0"
+                          />
+                        </div>
+                        <div>
+                          <input 
+                            type="number"
+                            min="0"
+                            value={scP2g3}
+                            onChange={(e) => setScP2g3(e.target.value)}
+                            className="w-full text-center text-sm font-black text-slate-800 bg-white border border-slate-200 rounded-xl px-2 py-2 focus:border-indigo-500 outline-hidden transition font-mono"
+                            placeholder="0"
+                          />
+                        </div>
+                        {isTableTennis && (
+                          <>
+                            <div>
+                              <input 
+                                type="number"
+                                min="0"
+                                value={scP2g4}
+                                onChange={(e) => setScP2g4(e.target.value)}
+                                className="w-full text-center text-sm font-black text-slate-800 bg-white border border-slate-200 rounded-xl px-2 py-2 focus:border-indigo-500 outline-hidden transition font-mono"
+                                placeholder="0"
+                              />
+                            </div>
+                            <div>
+                              <input 
+                                type="number"
+                                min="0"
+                                value={scP2g5}
+                                onChange={(e) => setScP2g5(e.target.value)}
+                                className="w-full text-center text-sm font-black text-slate-800 bg-white border border-slate-200 rounded-xl px-2 py-2 focus:border-indigo-500 outline-hidden transition font-mono"
+                                placeholder="0"
+                              />
+                            </div>
+                          </>
+                        )}
                       </div>
                     </div>
                   </div>
-
-                  {/* Team 2 Score Row */}
-                  <div className="bg-slate-50/50 border border-slate-100/80 rounded-2xl p-3">
-                    <span className="block text-[10px] font-extrabold text-indigo-600 uppercase tracking-wide mb-2 truncate text-right">
-                      {scoringFixture.isDoubles ? `${scoringFixture.player2aName} & ${scoringFixture.player2bName}` : scoringFixture.player2Name}
-                    </span>
-                    <div className="grid grid-cols-3 gap-3">
-                      <div>
-                        <input 
-                          type="number"
-                          min="0"
-                          value={scP2g1}
-                          onChange={(e) => setScP2g1(e.target.value)}
-                          className="w-full text-center text-sm font-black text-slate-800 bg-white border border-slate-200 rounded-xl px-2 py-2 focus:border-indigo-500 outline-hidden transition font-mono"
-                          placeholder="0"
-                        />
-                      </div>
-                      <div>
-                        <input 
-                          type="number"
-                          min="0"
-                          value={scP2g2}
-                          onChange={(e) => setScP2g2(e.target.value)}
-                          className="w-full text-center text-sm font-black text-slate-800 bg-white border border-slate-200 rounded-xl px-2 py-2 focus:border-indigo-500 outline-hidden transition font-mono"
-                          placeholder="0"
-                        />
-                      </div>
-                      <div>
-                        <input 
-                          type="number"
-                          min="0"
-                          value={scP2g3}
-                          onChange={(e) => setScP2g3(e.target.value)}
-                          className="w-full text-center text-sm font-black text-slate-800 bg-white border border-slate-200 rounded-xl px-2 py-2 focus:border-indigo-500 outline-hidden transition font-mono"
-                          placeholder="0"
-                        />
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              )}
+                );
+              })()}
 
               {/* Warning or note */}
               {scoringStatus === 'pending' && (
