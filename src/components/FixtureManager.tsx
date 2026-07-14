@@ -305,18 +305,27 @@ export default function FixtureManager({
     
     if (isDoubles) {
       if (!manualPlayer1a || !manualPlayer1b || !manualPlayer2a || !manualPlayer2b || 
-          manualPlayer1a === manualPlayer1b || manualPlayer2a === manualPlayer2b || 
-          !manualGroup) return;
+          manualPlayer1a === manualPlayer1b || manualPlayer2a === manualPlayer2b) return;
+      if (matchType === 'league' && !manualGroup) return;
       p1a = manualPlayer1a; p1b = manualPlayer1b; p2a = manualPlayer2a; p2b = manualPlayer2b;
     } else {
-      if (!manualPlayer1 || !manualPlayer2 || manualPlayer1 === manualPlayer2 || !manualGroup) return;
+      if (!manualPlayer1 || !manualPlayer2 || manualPlayer1 === manualPlayer2) return;
+      if (matchType === 'league' && !manualGroup) return;
       p1a = manualPlayer1; p1b = ''; p2a = manualPlayer2; p2b = '';
     }
 
     try {
       setIsGenerating(true);
+      const stageGroupLabels: Record<string, string> = {
+        pre_quarter: 'Pre-Quarters',
+        quarter: 'Quarter Finals',
+        semi: 'Semi Finals',
+        final: 'Finals'
+      };
+      const finalGroup = matchType === 'league' ? manualGroup : (stageGroupLabels[matchType] || 'Knockout');
+
       const fixtureData: any = {
-        groupName: manualGroup,
+        groupName: finalGroup,
         matchType: matchType,
         pointsTarget: pointsTarget,
         status: 'pending',
@@ -481,11 +490,20 @@ export default function FixtureManager({
 
   const handleUpdate = async () => {
     if (isGenerating) return;
-    if (!editingFixture || !manualGroup) return;
+    if (!editingFixture) return;
+    if (matchType === 'league' && !manualGroup) return;
     try {
       setIsGenerating(true);
+      const stageGroupLabels: Record<string, string> = {
+        pre_quarter: 'Pre-Quarters',
+        quarter: 'Quarter Finals',
+        semi: 'Semi Finals',
+        final: 'Finals'
+      };
+      const finalGroup = matchType === 'league' ? manualGroup : (stageGroupLabels[matchType] || 'Knockout');
+
       const updateData: any = {
-        groupName: manualGroup,
+        groupName: finalGroup,
         matchType: matchType,
         court: manualCourt,
         isDoubles: isDoubles,
@@ -1226,14 +1244,20 @@ export default function FixtureManager({
 
             <div className="space-y-2">
               <label className="text-[10px] font-bold text-slate-500">Group Name</label>
-              <select 
-                value={manualGroup} 
-                onChange={e => setManualGroup(e.target.value)} 
-                className="w-full bg-white border border-slate-200 text-slate-700 p-2.5 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition"
-              >
-                <option value="">Select Group / Section</option>
-                {groups.map(g => <option key={g.name} value={g.name}>{g.name}</option>)}
-              </select>
+              {matchType === 'league' ? (
+                <select 
+                  value={manualGroup} 
+                  onChange={e => setManualGroup(e.target.value)} 
+                  className="w-full bg-white border border-slate-200 text-slate-700 p-2.5 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 transition"
+                >
+                  <option value="">Select Group / Section</option>
+                  {groups.map(g => <option key={g.name} value={g.name}>{g.name}</option>)}
+                </select>
+              ) : (
+                <div className="p-2.5 bg-indigo-50/50 border border-indigo-100 rounded-xl text-indigo-700 text-xs font-bold font-sans">
+                  🏟️ Not required for Knockout stages
+                </div>
+              )}
             </div>
 
             <div className="space-y-2">
@@ -1327,7 +1351,15 @@ export default function FixtureManager({
               <button 
                 type="button"
                 onClick={editingFixture ? handleUpdate : addManualFixture} 
-                disabled={isGenerating || !manualGroup || (!editingFixture && (!manualPlayer1 || !manualPlayer2 || manualPlayer1 === manualPlayer2))}
+                disabled={
+                  isGenerating || 
+                  (matchType === 'league' && !manualGroup) || 
+                  (!editingFixture && (
+                    isDoubles 
+                      ? (!manualPlayer1a || !manualPlayer2a)
+                      : (!manualPlayer1 || !manualPlayer2 || manualPlayer1 === manualPlayer2)
+                  ))
+                }
                 className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold text-xs rounded-xl shadow-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 {isGenerating ? (

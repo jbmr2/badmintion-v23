@@ -173,7 +173,7 @@ export default function OBSTicker({
   // Helper to check if set is completed
   const isSetFinished = (p1: number, p2: number, pointsTarget: number) => {
     const target = pointsTarget || 21;
-    const diffNeeded = isTableTennis ? 3 : 2;
+    const diffNeeded = 2;
     if (p1 >= target || p2 >= target) {
       if (Math.abs(p1 - p2) >= diffNeeded) return true;
       if (!isTableTennis && (p1 === 30 || p2 === 30)) return true;
@@ -326,10 +326,10 @@ export default function OBSTicker({
     }
 
     // Deuce detection
-    const diffNeeded = isTableTennis ? 3 : 2;
+    const diffNeeded = 2;
     const isDeuce = currentP1Score >= target - 1 && currentP2Score >= target - 1 && Math.abs(currentP1Score - currentP2Score) < diffNeeded;
     if (isDeuce) {
-      return { text: isTableTennis ? "WIN BY 3 PLAY" : "DEUCE PLAY", bg: 'bg-amber-600 animate-pulse text-white' };
+      return { text: "DEUCE PLAY", bg: 'bg-amber-600 animate-pulse text-white' };
     }
 
     return null;

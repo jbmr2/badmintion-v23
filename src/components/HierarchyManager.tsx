@@ -105,6 +105,62 @@ export default function HierarchyManager({
   const [apiCalculatedData, setApiCalculatedData] = useState<any | null>(null);
   const [isApiLoading, setIsApiLoading] = useState<boolean>(false);
 
+  const isSpecialScoringCategory = (groupName?: string, fixtureTournamentId?: string): boolean => {
+    const g = groupName || '';
+    const tId = fixtureTournamentId || selectedTournamentId;
+    const currentTourney = tournaments.find(t => t.id === tId);
+    const t = currentTourney?.name || '';
+    const sport = currentTourney?.sport || '';
+
+    const sLower = sport.toLowerCase().trim();
+    const isCorrectSport = !sport || sLower.includes('badminton') || sLower.includes('pickle') || sLower.includes('table') || sLower.includes('tennis');
+    if (!isCorrectSport) return false;
+
+    const isTargetCategory = (str: string): boolean => {
+      const norm = str
+        .toLowerCase()
+        .replace(/['’]/g, '')
+        .replace(/[^a-z0-9]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+      return (
+        norm.includes('womens single') ||
+        norm.includes('women single') ||
+        norm.includes('womens doubles') ||
+        norm.includes('women doubles') ||
+        norm.includes('mixed doubles') ||
+        norm.includes('mix doubles') ||
+        norm.includes('mixed double') ||
+        norm.includes('mix double')
+      );
+    };
+
+    return isTargetCategory(g) || isTargetCategory(t);
+  };
+
+  const isPlayerFemale = (pId: string, groupName?: string, fixtureTournamentId?: string): boolean => {
+    const isAllMode = (fixtureTournamentId || selectedTournamentId) === 'all';
+    const activeTPlayers = isAllMode ? allTournamentsTournamentPlayers : tournamentPlayers;
+    const p = activeTPlayers.find(x => x.id === pId);
+    if (p?.gender?.toLowerCase() === 'female') {
+      return true;
+    }
+    const gLower = (groupName || '').toLowerCase();
+    const tId = fixtureTournamentId || selectedTournamentId;
+    const currentTourney = tournaments.find(t => t.id === tId);
+    const tLower = (currentTourney?.name || '').toLowerCase();
+
+    const matchesWomenOnly = (str: string) => {
+      return (str.includes('women') || str.includes('female')) && !str.includes('mixed') && !str.includes('mix ');
+    };
+
+    if (matchesWomenOnly(gLower) || matchesWomenOnly(tLower)) {
+      return true;
+    }
+    return false;
+  };
+
   // Fetch pre-calculated API data when selectedTournamentId is 'all'
   useEffect(() => {
     if (selectedTournamentId === 'all') {
@@ -962,23 +1018,13 @@ export default function HierarchyManager({
     }> = {};
 
     // Initialize
+    const specialParticipatedPlayers = new Set<string>();
+
     tPlayers.forEach(p => {
       playerStats[p.id] = { wins: 0, losses: 0, gamesWon: 0, gamesLost: 0, pointsScored: 0, pointsAgainst: 0, points: 0, nonFamilyPoints: 0 };
     });
 
-    const isPlayerFemale = (pId: string, groupName?: string): boolean => {
-      const p = tPlayers.find(x => x.id === pId);
-      if (p?.gender === 'Female' || p?.gender?.toLowerCase() === 'female') {
-        return true;
-      }
-      const gLower = (groupName || '').toLowerCase();
-      if ((gLower.includes('women') || gLower.includes('female')) && !gLower.includes('mixed') && !gLower.includes('open')) {
-        return true;
-      }
-      return false;
-    };
-
-    const getWinPoints = (type?: string, playerId?: string, groupName?: string) => {
+    const getWinPoints = (type?: string, playerId?: string, groupName?: string, tournamentId?: string) => {
       if (playerId) {
         const assignment = assigned.find(ap => ap.id === playerId);
         if (assignment) {
@@ -1007,11 +1053,14 @@ export default function HierarchyManager({
       }
 
       const t = type?.toLowerCase() || 'league';
-      if (t.includes('pre_quarter') || t.includes('pre-quarter') || t.includes('pre quarter')) return 5;
-      if (t.includes('quarter') || t.includes('quater')) return 10;
-      if (t.includes('semi')) return 15;
-      if (t.includes('final')) return 25;
-      return 5;
+      let pts = 5;
+      if (t.includes('pre_quarter') || t.includes('pre-quarter') || t.includes('pre quarter')) pts = 5;
+      else if (t.includes('quarter') || t.includes('quater')) pts = 10;
+      else if (t.includes('semi')) pts = 15;
+      else if (t.includes('final')) pts = 25;
+      else pts = 5;
+
+      return pts;
     };
 
     const playersWithBonus = new Set<string>();
@@ -1092,9 +1141,62 @@ export default function HierarchyManager({
         belongsToFamilyOrKids ||
         isTournamentFamilyOrKids;
 
+      const isSpecial = isSpecialScoringCategory(fixture.groupName, fixture.tournamentId || selectedTournamentId);
+
+      if (isSpecial && !isFamilyCategory) {
+        const gLower = (fixture.groupName || '').toLowerCase();
+        const tId = fixture.tournamentId || selectedTournamentId;
+        const currentTourney = tournaments.find(t => t.id === tId);
+        const tLower = (currentTourney?.name || '').toLowerCase();
+        const isMixed = gLower.includes('mixed') || gLower.includes('mix ') || gLower.includes('mix_') ||
+                        tLower.includes('mixed') || tLower.includes('mix ');
+
+        if (isMixed) {
+          // Team 1
+          let femalePlayerId1 = team1PlayerIds.find(pId => {
+            const isAllMode = tId === 'all';
+            const activeTPlayers = isAllMode ? allTournamentsTournamentPlayers : tournamentPlayers;
+            const p = activeTPlayers.find(x => x.id === pId);
+            return p?.gender?.toLowerCase() === 'female';
+          });
+          if (!femalePlayerId1 && team1PlayerIds.length > 0) {
+            femalePlayerId1 = team1PlayerIds[0];
+          }
+          if (femalePlayerId1) {
+            specialParticipatedPlayers.add(femalePlayerId1);
+          }
+
+          // Team 2
+          let femalePlayerId2 = team2PlayerIds.find(pId => {
+            const isAllMode = tId === 'all';
+            const activeTPlayers = isAllMode ? allTournamentsTournamentPlayers : tournamentPlayers;
+            const p = activeTPlayers.find(x => x.id === pId);
+            return p?.gender?.toLowerCase() === 'female';
+          });
+          if (!femalePlayerId2 && team2PlayerIds.length > 0) {
+            femalePlayerId2 = team2PlayerIds[0];
+          }
+          if (femalePlayerId2) {
+            specialParticipatedPlayers.add(femalePlayerId2);
+          }
+        } else {
+          // Standard women category where all female players get the bonus
+          team1PlayerIds.forEach(pId => {
+            if (isPlayerFemale(pId, fixture.groupName, tId)) {
+              specialParticipatedPlayers.add(pId);
+            }
+          });
+          team2PlayerIds.forEach(pId => {
+            if (isPlayerFemale(pId, fixture.groupName, tId)) {
+              specialParticipatedPlayers.add(pId);
+            }
+          });
+        }
+      }
+
       // Update P1
       team1PlayerIds.forEach(pId => {
-        const winPointsP1 = getWinPoints(fixture.matchType, pId, fixture.groupName);
+        const winPointsP1 = getWinPoints(fixture.matchType, pId, fixture.groupName, fixture.tournamentId || selectedTournamentId);
         if (match.winner === 'player1') {
           playerStats[pId].wins++;
           playerStats[pId].points += winPointsP1;
@@ -1105,11 +1207,6 @@ export default function HierarchyManager({
           playerStats[pId].losses++;
         }
 
-        // Collect female players for flat bonus (+5 points for 1st match played)
-        if (!isFamilyCategory && isPlayerFemale(pId, fixture.groupName)) {
-          playersWithBonus.add(pId);
-        }
-
         playerStats[pId].gamesWon += Number(match.p1Games || 0);
         playerStats[pId].gamesLost += Number(match.p2Games || 0);
         playerStats[pId].pointsScored += Number(s.p1g1 || 0) + Number(s.p1g2 || 0) + Number(s.p1g3 || 0);
@@ -1118,7 +1215,7 @@ export default function HierarchyManager({
 
       // Update P2
       team2PlayerIds.forEach(pId => {
-        const winPointsP2 = getWinPoints(fixture.matchType, pId, fixture.groupName);
+        const winPointsP2 = getWinPoints(fixture.matchType, pId, fixture.groupName, fixture.tournamentId || selectedTournamentId);
         if (match.winner === 'player2') {
           playerStats[pId].wins++;
           playerStats[pId].points += winPointsP2;
@@ -1129,11 +1226,6 @@ export default function HierarchyManager({
           playerStats[pId].losses++;
         }
 
-        // Collect female players for flat bonus (+5 points for 1st match played)
-        if (!isFamilyCategory && isPlayerFemale(pId, fixture.groupName)) {
-          playersWithBonus.add(pId);
-        }
-
         playerStats[pId].gamesWon += Number(match.p2Games || 0);
         playerStats[pId].gamesLost += Number(match.p1Games || 0);
         playerStats[pId].pointsScored += Number(s.p2g1 || 0) + Number(s.p2g2 || 0) + Number(s.p2g3 || 0);
@@ -1141,8 +1233,8 @@ export default function HierarchyManager({
       });
     });
 
-    // Award +5 points flat to female players who played at least one non-family match
-    playersWithBonus.forEach(pId => {
+    // Award one-time special category participation points (+5 points)
+    specialParticipatedPlayers.forEach(pId => {
       if (playerStats[pId]) {
         playerStats[pId].points += 5;
         playerStats[pId].nonFamilyPoints += 5;
@@ -1175,18 +1267,6 @@ export default function HierarchyManager({
       activeMatches,
       activeFixtures
     );
-
-    const isPlayerFemale = (pId: string, groupName?: string): boolean => {
-      const p = activeTPlayers.find(x => x.id === pId);
-      if (p?.gender === 'Female' || p?.gender?.toLowerCase() === 'female') {
-        return true;
-      }
-      const gLower = (groupName || '').toLowerCase();
-      if ((gLower.includes('women') || gLower.includes('female')) && !gLower.includes('mixed') && !gLower.includes('open')) {
-        return true;
-      }
-      return false;
-    };
 
     // Helper to fetch player's Chapter, Parent and Root keys
     const getPlayerLocation = (pId: string) => {
@@ -1459,7 +1539,7 @@ export default function HierarchyManager({
       });
     }
 
-    const playersWithHierarchyBonus = new Set<string>();
+    const hierarchySpecialFemaleParticipants = new Set<string>();
 
     // Accumulate match statistics directly into chapters, parent teams, and roots to ensure no double-counting
     activeMatches.forEach(match => {
@@ -1529,11 +1609,70 @@ export default function HierarchyManager({
 
       // Get match win points based on stage
       const t = fixture.matchType?.toLowerCase() || 'league';
-      let matchWinPoints = 5;
-      if (t.includes('pre_quarter') || t.includes('pre-quarter') || t.includes('pre quarter')) matchWinPoints = 5;
-      else if (t.includes('quarter') || t.includes('quater')) matchWinPoints = 10;
-      else if (t.includes('semi')) matchWinPoints = 15;
-      else if (t.includes('final')) matchWinPoints = 25;
+      let baseWinPoints = 5;
+      if (t.includes('pre_quarter') || t.includes('pre-quarter') || t.includes('pre quarter')) baseWinPoints = 5;
+      else if (t.includes('quarter') || t.includes('quater')) baseWinPoints = 10;
+      else if (t.includes('semi')) baseWinPoints = 15;
+      else if (t.includes('final')) baseWinPoints = 25;
+
+      const isSpecial = isSpecialScoringCategory(fixture.groupName, fixture.tournamentId || selectedTournamentId);
+
+      const team1WinPoints = baseWinPoints;
+      const team2WinPoints = baseWinPoints;
+
+      const team1LossPoints = 0;
+      const team2LossPoints = 0;
+
+      if (isSpecial && !isFamilyCategory) {
+        const gLower = (fixture.groupName || '').toLowerCase();
+        const tId = fixture.tournamentId || selectedTournamentId;
+        const currentTourney = tournaments.find(t => t.id === tId);
+        const tLower = (currentTourney?.name || '').toLowerCase();
+        const isMixed = gLower.includes('mixed') || gLower.includes('mix ') || gLower.includes('mix_') ||
+                        tLower.includes('mixed') || tLower.includes('mix ');
+
+        if (isMixed) {
+          // Team 1
+          let femalePlayerId1 = team1PlayerIds.find(pId => {
+            const isAllMode = tId === 'all';
+            const activeTPlayers = isAllMode ? allTournamentsTournamentPlayers : tournamentPlayers;
+            const p = activeTPlayers.find(x => x.id === pId);
+            return p?.gender?.toLowerCase() === 'female';
+          });
+          if (!femalePlayerId1 && team1PlayerIds.length > 0) {
+            femalePlayerId1 = team1PlayerIds[0];
+          }
+          if (femalePlayerId1) {
+            hierarchySpecialFemaleParticipants.add(femalePlayerId1);
+          }
+
+          // Team 2
+          let femalePlayerId2 = team2PlayerIds.find(pId => {
+            const isAllMode = tId === 'all';
+            const activeTPlayers = isAllMode ? allTournamentsTournamentPlayers : tournamentPlayers;
+            const p = activeTPlayers.find(x => x.id === pId);
+            return p?.gender?.toLowerCase() === 'female';
+          });
+          if (!femalePlayerId2 && team2PlayerIds.length > 0) {
+            femalePlayerId2 = team2PlayerIds[0];
+          }
+          if (femalePlayerId2) {
+            hierarchySpecialFemaleParticipants.add(femalePlayerId2);
+          }
+        } else {
+          // Standard women category where all female players get the bonus
+          team1PlayerIds.forEach(pId => {
+            if (isPlayerFemale(pId, fixture.groupName, tId)) {
+              hierarchySpecialFemaleParticipants.add(pId);
+            }
+          });
+          team2PlayerIds.forEach(pId => {
+            if (isPlayerFemale(pId, fixture.groupName, tId)) {
+              hierarchySpecialFemaleParticipants.add(pId);
+            }
+          });
+        }
+      }
 
       const team1Chapters = new Set<string>();
       const team1Parents = new Set<string>();
@@ -1566,9 +1705,10 @@ export default function HierarchyManager({
         if (chapterStatsMap[chKey]) {
           if (match.winner === 'player1') {
             chapterStatsMap[chKey].wins++;
-            chapterStatsMap[chKey].points += isFamilyCategory ? 0 : matchWinPoints;
+            chapterStatsMap[chKey].points += isFamilyCategory ? 0 : team1WinPoints;
           } else if (match.winner === 'player2') {
             chapterStatsMap[chKey].losses++;
+            chapterStatsMap[chKey].points += team1LossPoints;
           }
           chapterStatsMap[chKey].gamesWon += Number(match.p1Games || 0);
           chapterStatsMap[chKey].gamesLost += Number(match.p2Games || 0);
@@ -1581,9 +1721,10 @@ export default function HierarchyManager({
         if (parentStatsMap[pKey]) {
           if (match.winner === 'player1') {
             parentStatsMap[pKey].wins++;
-            parentStatsMap[pKey].points += isFamilyCategory ? 0 : matchWinPoints;
+            parentStatsMap[pKey].points += isFamilyCategory ? 0 : team1WinPoints;
           } else if (match.winner === 'player2') {
             parentStatsMap[pKey].losses++;
+            parentStatsMap[pKey].points += team1LossPoints;
           }
           parentStatsMap[pKey].gamesWon += Number(match.p1Games || 0);
           parentStatsMap[pKey].gamesLost += Number(match.p2Games || 0);
@@ -1596,9 +1737,10 @@ export default function HierarchyManager({
         if (rootStatsMap[rKey]) {
           if (match.winner === 'player1') {
             rootStatsMap[rKey].wins++;
-            rootStatsMap[rKey].points += isFamilyCategory ? 0 : matchWinPoints;
+            rootStatsMap[rKey].points += isFamilyCategory ? 0 : team1WinPoints;
           } else if (match.winner === 'player2') {
             rootStatsMap[rKey].losses++;
+            rootStatsMap[rKey].points += team1LossPoints;
           }
           rootStatsMap[rKey].gamesWon += Number(match.p1Games || 0);
           rootStatsMap[rKey].gamesLost += Number(match.p2Games || 0);
@@ -1612,9 +1754,10 @@ export default function HierarchyManager({
         if (chapterStatsMap[chKey]) {
           if (match.winner === 'player2') {
             chapterStatsMap[chKey].wins++;
-            chapterStatsMap[chKey].points += isFamilyCategory ? 0 : matchWinPoints;
+            chapterStatsMap[chKey].points += isFamilyCategory ? 0 : team2WinPoints;
           } else if (match.winner === 'player1') {
             chapterStatsMap[chKey].losses++;
+            chapterStatsMap[chKey].points += team2LossPoints;
           }
           chapterStatsMap[chKey].gamesWon += Number(match.p2Games || 0);
           chapterStatsMap[chKey].gamesLost += Number(match.p1Games || 0);
@@ -1627,9 +1770,10 @@ export default function HierarchyManager({
         if (parentStatsMap[pKey]) {
           if (match.winner === 'player2') {
             parentStatsMap[pKey].wins++;
-            parentStatsMap[pKey].points += isFamilyCategory ? 0 : matchWinPoints;
+            parentStatsMap[pKey].points += isFamilyCategory ? 0 : team2WinPoints;
           } else if (match.winner === 'player1') {
             parentStatsMap[pKey].losses++;
+            parentStatsMap[pKey].points += team2LossPoints;
           }
           parentStatsMap[pKey].gamesWon += Number(match.p2Games || 0);
           parentStatsMap[pKey].gamesLost += Number(match.p1Games || 0);
@@ -1642,9 +1786,10 @@ export default function HierarchyManager({
         if (rootStatsMap[rKey]) {
           if (match.winner === 'player2') {
             rootStatsMap[rKey].wins++;
-            rootStatsMap[rKey].points += isFamilyCategory ? 0 : matchWinPoints;
+            rootStatsMap[rKey].points += isFamilyCategory ? 0 : team2WinPoints;
           } else if (match.winner === 'player1') {
             rootStatsMap[rKey].losses++;
+            rootStatsMap[rKey].points += team2LossPoints;
           }
           rootStatsMap[rKey].gamesWon += Number(match.p2Games || 0);
           rootStatsMap[rKey].gamesLost += Number(match.p1Games || 0);
@@ -1653,31 +1798,21 @@ export default function HierarchyManager({
         }
       });
 
-      // Award female player bonus points (+5 points flat for 1st match played) to chapter/parent/root
-      if (!isFamilyCategory) {
-        team1PlayerIds.forEach(pId => {
-          if (isPlayerFemale(pId, fixture.groupName) && !playersWithHierarchyBonus.has(pId)) {
-            playersWithHierarchyBonus.add(pId);
-            const loc = getPlayerLocation(pId);
-            if (loc) {
-              if (loc.chapterKey && chapterStatsMap[loc.chapterKey]) chapterStatsMap[loc.chapterKey].points += 5;
-              if (loc.parentKey && parentStatsMap[loc.parentKey]) parentStatsMap[loc.parentKey].points += 5;
-              if (loc.rootKey && rootStatsMap[loc.rootKey]) rootStatsMap[loc.rootKey].points += 5;
-            }
-          }
-        });
+    });
 
-        team2PlayerIds.forEach(pId => {
-          if (isPlayerFemale(pId, fixture.groupName) && !playersWithHierarchyBonus.has(pId)) {
-            playersWithHierarchyBonus.add(pId);
-            const loc = getPlayerLocation(pId);
-            if (loc) {
-              if (loc.chapterKey && chapterStatsMap[loc.chapterKey]) chapterStatsMap[loc.chapterKey].points += 5;
-              if (loc.parentKey && parentStatsMap[loc.parentKey]) parentStatsMap[loc.parentKey].points += 5;
-              if (loc.rootKey && rootStatsMap[loc.rootKey]) rootStatsMap[loc.rootKey].points += 5;
-            }
-          }
-        });
+    // Award one-time special category participation points (+5 points) to chapter, parent, and root stats
+    hierarchySpecialFemaleParticipants.forEach(pId => {
+      const loc = getPlayerLocation(pId);
+      if (loc) {
+        if (loc.chapterKey && chapterStatsMap[loc.chapterKey]) {
+          chapterStatsMap[loc.chapterKey].points += 5;
+        }
+        if (loc.parentKey && parentStatsMap[loc.parentKey]) {
+          parentStatsMap[loc.parentKey].points += 5;
+        }
+        if (loc.rootKey && rootStatsMap[loc.rootKey]) {
+          rootStatsMap[loc.rootKey].points += 5;
+        }
       }
     });
 

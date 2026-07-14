@@ -69,6 +69,7 @@ export default function TournamentSetup({
     maxPoint: selectedGame === 'badminton' ? 30 : 15,
     winPoints: 2,
     lossPoints: 0,
+    groupQualifiers: 2,
   });
 
   const getPredefinedCategories = () => {
@@ -145,6 +146,7 @@ export default function TournamentSetup({
         const docSnap = await getDoc(docRef);
         if (docSnap.exists()) {
           const data = docSnap.data();
+          const isTableTennis = (data.sport || selectedGame) === 'table_tennis';
           setFormData({
             name: data.name || '',
             organizer: data.organizer || '',
@@ -155,11 +157,12 @@ export default function TournamentSetup({
             logo: data.logo || '',
             tournamentType: data.tournamentType || 'League',
             matchFormat: data.matchFormat || 'Best of 3',
-            gamePoints: Number(data.gamePoints) || 21,
+            gamePoints: Number(data.gamePoints) || (isTableTennis ? 11 : 21),
             winByTwo: data.winByTwo !== undefined ? data.winByTwo : true,
-            maxPoint: Number(data.maxPoint) || 30,
+            maxPoint: Number(data.maxPoint) || (isTableTennis ? 15 : 30),
             winPoints: data.winPoints !== undefined ? Number(data.winPoints) : 2,
             lossPoints: data.lossPoints !== undefined ? Number(data.lossPoints) : 0,
+            groupQualifiers: data.groupQualifiers !== undefined ? Number(data.groupQualifiers) : 2,
           });
           if (data.categories && Array.isArray(data.categories)) {
             setSelectedCategories(data.categories);
@@ -516,6 +519,20 @@ export default function TournamentSetup({
           <option>Qualify Only (Round Robin A)</option>
         </select>
       </FormField>
+
+      <FormField label="Group Qualifiers (Number of players per group who qualify)" required>
+        <select 
+          value={formData.groupQualifiers} 
+          onChange={(e) => setFormData({ ...formData, groupQualifiers: Number(e.target.value) })}
+          className="w-full p-2.5 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:outline-none"
+        >
+          <option value={1}>Top 1 Qualifies</option>
+          <option value={2}>Top 2 Qualify</option>
+          <option value={3}>Top 3 Qualify</option>
+          <option value={4}>Top 4 Qualify</option>
+        </select>
+      </FormField>
+
       <FormField label="Match Format" required><input type="text" value={formData.matchFormat} onChange={(e) => setFormData({ ...formData, matchFormat: e.target.value })} className="w-full p-2.5 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:outline-none" /></FormField>
       <div className="grid grid-cols-4 gap-4">
         <FormField label="Game Points" required><input type="number" value={formData.gamePoints} onChange={(e) => setFormData({ ...formData, gamePoints: Number(e.target.value) })} className="w-full p-2.5 border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:outline-none" /></FormField>

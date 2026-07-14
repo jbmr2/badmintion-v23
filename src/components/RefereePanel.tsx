@@ -190,7 +190,7 @@ export default function RefereePanel({ tournamentId, userRole = 'user' }: Refere
   function isSetFinished(p1: number, p2: number, target: number) {
     const minTarget = target || 21;
     const isTableTennis = sport === 'table_tennis';
-    const diffNeeded = isTableTennis ? 3 : 2;
+    const diffNeeded = 2;
     if (p1 >= minTarget || p2 >= minTarget) {
       if (Math.abs(p1 - p2) >= diffNeeded) return true;
       if (!isTableTennis && (p1 === 30 || p2 === 30)) return true;
@@ -205,7 +205,7 @@ export default function RefereePanel({ tournamentId, userRole = 'user' }: Refere
     const p2 = s[`p2g${currentSetIndex}`] || 0;
     const target = pointsTarget;
     const isTableTennis = sport === 'table_tennis';
-    const diffNeeded = isTableTennis ? 3 : 2;
+    const diffNeeded = 2;
 
     if (isSetFinished(p1, p2, target)) {
       const winnerName = p1 > p2 ? activeFixture.player1Name : activeFixture.player2Name;

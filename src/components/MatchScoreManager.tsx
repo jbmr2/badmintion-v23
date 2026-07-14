@@ -269,7 +269,7 @@ export default function MatchScoreManager({
   // Helper to check if a set is completed by professional rules
   const isSetFinished = (p1: number, p2: number, pointsTarget: number) => {
     const target = pointsTarget || 21;
-    const diffNeeded = isTableTennis ? 3 : 2;
+    const diffNeeded = 2;
     if (p1 >= target || p2 >= target) {
       if (Math.abs(p1 - p2) >= diffNeeded) return true;
       if (!isTableTennis && (p1 === 30 || p2 === 30)) return true;
@@ -606,9 +606,9 @@ export default function MatchScoreManager({
     }
 
     setSaving(true);
+    const isTableTennis = tournament?.sport === 'table_tennis';
     const maxPoints = Number(fixture.pointsTarget) || (isTableTennis ? 11 : (fixture.matchType === 'league' ? 15 : 21));
     
-    const isTableTennis = tournament?.sport === 'table_tennis';
     const winSetsNeeded = isTableTennis ? 3 : 2;
     
     // Set victory for the winner
@@ -1652,7 +1652,7 @@ export default function MatchScoreManager({
                 Scoring Set {currentSetIndex}
               </span>
               <span>
-                First to {activeFixture?.pointsTarget || (isTableTennis ? 11 : (activeFixture?.matchType === 'league' ? 15 : 21))} points (Win by {isTableTennis ? 3 : 2})
+                First to {activeFixture?.pointsTarget || (isTableTennis ? 11 : (activeFixture?.matchType === 'league' ? 15 : 21))} points (Win by 2)
               </span>
             </div>
 
@@ -1769,14 +1769,14 @@ export default function MatchScoreManager({
               const target = Number(activeFixture?.pointsTarget) || (isTableTennis ? 11 : (activeFixture?.matchType === 'league' ? 15 : 21));
               const p1Score = scores[activeFixture.id]?.[`p1g${currentSetIndex}`] || 0;
               const p2Score = scores[activeFixture.id]?.[`p2g${currentSetIndex}`] || 0;
-              const diffNeeded = isTableTennis ? 3 : 2;
+              const diffNeeded = 2;
               const isDeuce = p1Score >= target - 1 && p2Score >= target - 1 && Math.abs(p1Score - p2Score) < diffNeeded;
 
               if (isDeuce) {
                 return (
                   <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 text-center text-amber-900 animate-bounce">
                     <p className="text-xs font-black uppercase tracking-widest flex items-center justify-center gap-1.5">
-                      ⚠️ {isTableTennis ? "WIN BY 3 RULE IN PLAY!" : "DEUCE IN PLAY!"}
+                      ⚠️ DEUCE IN PLAY!
                     </p>
                     <p className="text-xs font-semibold mt-1">
                       A player must lead by at least {diffNeeded} clear points to win this set{isTableTennis ? "." : " (up to a limit of 30 points)."}

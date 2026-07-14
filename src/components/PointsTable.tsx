@@ -90,17 +90,44 @@ export default function PointsTable({
   const [leaderboardSort, setLeaderboardSort] = useState<'pointsScored' | 'longestStreak' | 'pointDiff' | 'winRate'>('pointsScored');
   const [leaderboardSearch, setLeaderboardSearch] = useState('');
 
-  const isPlayerFemale = (pId?: string, groupName?: string): boolean => {
-    if (!pId) return false;
-    const p = players.find(x => x.id === pId);
-    if (p?.gender === 'Female' || p?.gender?.toLowerCase() === 'female') {
-      return true;
-    }
-    const gLower = (groupName || '').toLowerCase();
-    if ((gLower.includes('women') || gLower.includes('female')) && !gLower.includes('mixed') && !gLower.includes('open')) {
-      return true;
-    }
-    return false;
+  const isSpecialScoringCategory = (groupName?: string): boolean => {
+    const g = groupName || '';
+    const t = tournament?.name || '';
+    const sport = tournament?.sport || '';
+
+    const sLower = sport.toLowerCase().trim();
+    const isCorrectSport = !sport || sLower.includes('badminton') || sLower.includes('pickle') || sLower.includes('table') || sLower.includes('tennis');
+    if (!isCorrectSport) return false;
+
+    const isTargetCategory = (str: string): boolean => {
+      const norm = str
+        .toLowerCase()
+        .replace(/['’]/g, '')
+        .replace(/[^a-z0-9]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+      return (
+        norm.includes('womens single open category') ||
+        norm.includes('women single open category') ||
+        norm.includes('womens single 35 plus') ||
+        norm.includes('women single 35 plus') ||
+        norm.includes('womens doubles open category') ||
+        norm.includes('women doubles open category') ||
+        norm.includes('womens doubles 35 plus') ||
+        norm.includes('women doubles 35 plus') ||
+        norm.includes('mixed doubles open category') ||
+        norm.includes('mix doubles open category')
+      );
+    };
+
+    return isTargetCategory(g) || isTargetCategory(t);
+  };
+
+  const isPlayerFemale = (playerId?: string): boolean => {
+    if (!playerId) return false;
+    const p = players.find(x => x.id === playerId);
+    return p?.gender?.toLowerCase() === 'female';
   };
 
   const safeConfirm = (msg: string): boolean => {
@@ -287,6 +314,7 @@ export default function PointsTable({
   const hierarchyStats = useMemo(() => {
     const parentStatsMap: Record<string, { wins: number; losses: number; points: number }> = {};
     const rootStatsMap: Record<string, { wins: number; losses: number; points: number }> = {};
+    const specialParticipatedPlayers = new Set<string>();
 
     // Initialize all parent names and root names
     allRootsLevel1.forEach(l1 => {
@@ -365,6 +393,13 @@ export default function PointsTable({
       else if (t.includes('semi')) matchWinPoints = 15;
       else if (t.includes('final')) matchWinPoints = 25;
 
+      const isSpecial = isSpecialScoringCategory(fixture.groupName);
+
+      if (isSpecial && !isFamilyCategory) {
+        team1PlayerIds.forEach(pId => specialParticipatedPlayers.add(pId));
+        team2PlayerIds.forEach(pId => specialParticipatedPlayers.add(pId));
+      }
+
       const team1Parents = new Set<string>();
       const team1Roots = new Set<string>();
       team1PlayerIds.forEach(pId => {
@@ -428,75 +463,16 @@ export default function PointsTable({
       });
     });
 
-    // Add female player bonus points (+5 points flat for 1st match played) to parent/root
-    const playersWithHierarchyBonus = new Set<string>();
-    fixtures.forEach(fixture => {
-      const isDoublesMatch = !!(fixture.isDoubles || fixture.player1aId || fixture.player1bId || fixture.player2aId || fixture.player2bId);
-      const team1PlayerIds: string[] = [];
-      const team2PlayerIds: string[] = [];
-      if (isDoublesMatch) {
-        if (fixture.player1aId) team1PlayerIds.push(fixture.player1aId);
-        if (fixture.player1bId) team1PlayerIds.push(fixture.player1bId);
-        if (fixture.player2aId) team2PlayerIds.push(fixture.player2aId);
-        if (fixture.player2bId) team2PlayerIds.push(fixture.player2bId);
-      } else {
-        if (fixture.player1Id) team1PlayerIds.push(fixture.player1Id);
-        if (fixture.player2Id) team2PlayerIds.push(fixture.player2Id);
-      }
-
-      let belongsToFamilyOrKids = false;
-      const allMatchPlayerIds = [...team1PlayerIds, ...team2PlayerIds];
-      for (const pId of allMatchPlayerIds) {
-        const p = allRootsPlayers.find(item => item.id === pId);
-        if (p) {
-          const rName = p.rootName?.toLowerCase() || '';
-          const pName = p.level1Name?.toLowerCase() || '';
-          const cName = p.level2Name?.toLowerCase() || '';
-          if (
-            rName.includes('family') || rName.includes('kids') || rName.includes('kid') ||
-            pName.includes('family') || pName.includes('kids') || pName.includes('kid') ||
-            cName.includes('family') || cName.includes('kids') || cName.includes('kid')
-          ) {
-            belongsToFamilyOrKids = true;
-            break;
-          }
+    // Award one-time special category participation points (+5 points) to parent and root stats
+    specialParticipatedPlayers.forEach(pId => {
+      const pLoc = allRootsPlayers.find(item => item.id === pId);
+      if (pLoc) {
+        if (pLoc.level1Name && parentStatsMap[pLoc.level1Name]) {
+          parentStatsMap[pLoc.level1Name].points += 5;
         }
-      }
-
-      const isTournamentFamilyOrKids = !!(
-        tournament?.name?.toLowerCase().includes('family') ||
-        tournament?.name?.toLowerCase().includes('kids') ||
-        tournament?.name?.toLowerCase().includes('kid') ||
-        (tournament?.categories && Array.isArray(tournament.categories) && tournament.categories.some((cat: string) => 
-          cat.toLowerCase().includes('family') || cat.toLowerCase().includes('kids') || cat.toLowerCase().includes('kid')
-        ))
-      );
-
-      const isFamilyCategory = 
-        fixture.groupName?.toLowerCase().includes('family') || 
-        fixture.groupName?.toLowerCase().includes('kids') || 
-        belongsToFamilyOrKids ||
-        isTournamentFamilyOrKids;
-
-      if (!isFamilyCategory) {
-        const allPlayerIds = [...team1PlayerIds, ...team2PlayerIds];
-        allPlayerIds.forEach(pId => {
-          const playedAny = matches.some(m => m.fixtureId === fixture.id);
-          if (playedAny && isPlayerFemale(pId, fixture.groupName) && !playersWithHierarchyBonus.has(pId)) {
-            playersWithHierarchyBonus.add(pId);
-            const pLoc = allRootsPlayers.find(item => item.id === pId);
-            if (pLoc) {
-              if (pLoc.level1Name) {
-                if (!parentStatsMap[pLoc.level1Name]) parentStatsMap[pLoc.level1Name] = { wins: 0, losses: 0, points: 0 };
-                parentStatsMap[pLoc.level1Name].points += 5;
-              }
-              if (pLoc.rootName) {
-                if (!rootStatsMap[pLoc.rootName]) rootStatsMap[pLoc.rootName] = { wins: 0, losses: 0, points: 0 };
-                rootStatsMap[pLoc.rootName].points += 5;
-              }
-            }
-          }
-        });
+        if (pLoc.rootName && rootStatsMap[pLoc.rootName]) {
+          rootStatsMap[pLoc.rootName].points += 5;
+        }
       }
     });
 
@@ -675,7 +651,7 @@ export default function PointsTable({
   const isSetFinished = (p1: number, p2: number, pointsLimit: number) => {
     const target = pointsLimit || 21;
     const isTableTennis = tournament?.sport === 'table_tennis';
-    const diffNeeded = isTableTennis ? 3 : 2;
+    const diffNeeded = 2;
     if (p1 >= target || p2 >= target) {
       if (Math.abs(p1 - p2) >= diffNeeded) return true;
       if (!isTableTennis && (p1 === 30 || p2 === 30)) return true;
@@ -832,82 +808,6 @@ export default function PointsTable({
       groupedStats[groupName][p2].gamesLost += match.p1Games || 0;
       groupedStats[groupName][p2].pointsScored += (s.p2g1 || 0) + (s.p2g2 || 0) + (s.p2g3 || 0) + (s.p2g4 || 0) + (s.p2g5 || 0);
       groupedStats[groupName][p2].pointsAgainst += (s.p1g1 || 0) + (s.p1g2 || 0) + (s.p1g3 || 0) + (s.p1g4 || 0) + (s.p1g5 || 0);
-
-      // Award female player bonus points (+5 points flat for 1st match played)
-      const playerRootMap = Object.fromEntries(allRootsPlayers.map(ap => [ap.id, ap.rootName || '']));
-      const team1Player1 = isDoublesMatch ? fixture.player1aId : fixture.player1Id;
-      const team1Player2 = isDoublesMatch ? fixture.player1bId : null;
-      const team2Player1 = isDoublesMatch ? fixture.player2aId : fixture.player2Id;
-      const team2Player2 = isDoublesMatch ? fixture.player2bId : null;
-      const allPlayersInMatch = [team1Player1, team1Player2, team2Player1, team2Player2].filter(Boolean);
-
-      let belongsToFamilyOrKids = false;
-      for (const pId of allPlayersInMatch) {
-        if (!pId) continue;
-        const rName = (playerRootMap[pId] || '').toLowerCase();
-        const l1Name = (playerL1Map[pId] || '').toLowerCase();
-        const l2Name = (playerL2Map[pId] || '').toLowerCase();
-        if (
-          rName.includes('family') || rName.includes('kids') || rName.includes('kid') ||
-          l1Name.includes('family') || l1Name.includes('kids') || l1Name.includes('kid') ||
-          l2Name.includes('family') || l2Name.includes('kids') || l2Name.includes('kid')
-        ) {
-          belongsToFamilyOrKids = true;
-          break;
-        }
-      }
-
-      const isTournamentFamilyOrKids = !!(
-        tournament?.name?.toLowerCase().includes('family') ||
-        tournament?.name?.toLowerCase().includes('kids') ||
-        tournament?.name?.toLowerCase().includes('kid') ||
-        (tournament?.categories && Array.isArray(tournament.categories) && tournament.categories.some((cat: string) => 
-          cat.toLowerCase().includes('family') || cat.toLowerCase().includes('kids') || cat.toLowerCase().includes('kid')
-        ))
-      );
-
-      const isFamilyCategory = 
-        fixture.groupName?.toLowerCase().includes('family') || 
-        fixture.groupName?.toLowerCase().includes('kids') || 
-        belongsToFamilyOrKids ||
-        isTournamentFamilyOrKids;
-      if (!isFamilyCategory) {
-        // Team 1
-        const t1Player1 = isDoublesMatch ? fixture.player1aId : fixture.player1Id;
-        const t1Player2 = isDoublesMatch ? fixture.player1bId : null;
-        if (t1Player1 && isPlayerFemale(t1Player1, fixture.groupName)) {
-          const key = `${groupName}-${t1Player1}`;
-          if (!awardedFemaleBonuses.has(key)) {
-            awardedFemaleBonuses.add(key);
-            groupedStats[groupName][p1].femaleBonusPoints = (groupedStats[groupName][p1].femaleBonusPoints || 0) + 5;
-          }
-        }
-        if (t1Player2 && isPlayerFemale(t1Player2, fixture.groupName)) {
-          const key = `${groupName}-${t1Player2}`;
-          if (!awardedFemaleBonuses.has(key)) {
-            awardedFemaleBonuses.add(key);
-            groupedStats[groupName][p1].femaleBonusPoints = (groupedStats[groupName][p1].femaleBonusPoints || 0) + 5;
-          }
-        }
-
-        // Team 2
-        const t2Player1 = isDoublesMatch ? fixture.player2aId : fixture.player2Id;
-        const t2Player2 = isDoublesMatch ? fixture.player2bId : null;
-        if (t2Player1 && isPlayerFemale(t2Player1, fixture.groupName)) {
-          const key = `${groupName}-${t2Player1}`;
-          if (!awardedFemaleBonuses.has(key)) {
-            awardedFemaleBonuses.add(key);
-            groupedStats[groupName][p2].femaleBonusPoints = (groupedStats[groupName][p2].femaleBonusPoints || 0) + 5;
-          }
-        }
-        if (t2Player2 && isPlayerFemale(t2Player2, fixture.groupName)) {
-          const key = `${groupName}-${t2Player2}`;
-          if (!awardedFemaleBonuses.has(key)) {
-            awardedFemaleBonuses.add(key);
-            groupedStats[groupName][p2].femaleBonusPoints = (groupedStats[groupName][p2].femaleBonusPoints || 0) + 5;
-          }
-        }
-      }
   });
 
   // Calculate sorted rankings for each group
@@ -920,7 +820,6 @@ export default function PointsTable({
   Object.entries(groupedStats).forEach(([groupName, groupPlayers]) => {
     groupRankings[groupName] = Object.entries(groupPlayers).map(([playerName, stats]: any) => {
       const played = stats.wins + stats.losses;
-      let matchPoints = (stats.wins * winPointsValue) + (stats.losses * lossPointsValue);
       
       const playerRootMapForRankings = Object.fromEntries(allRootsPlayers.map(ap => [ap.id, ap.rootName || '']));
       const checkPlayerFamilyOrKids = (id: string) => {
@@ -951,10 +850,13 @@ export default function PointsTable({
         belongsToFamilyOrKidsGroup ||
         isTournamentFamilyOrKids;
       
+      let matchPoints = 0;
+      const isSpecial = isSpecialScoringCategory(groupName);
+
       if (isFamilyGroup) {
         matchPoints = 0;
       } else {
-        matchPoints += stats.femaleBonusPoints || 0;
+        matchPoints = (stats.wins * winPointsValue) + (stats.losses * lossPointsValue);
       }
 
       const gameDiff = stats.gamesWon - stats.gamesLost;
@@ -996,6 +898,35 @@ export default function PointsTable({
   const quarters = fixtures.filter(f => f.matchType === 'quarter');
   const semis = fixtures.filter(f => f.matchType === 'semi');
   const finals = fixtures.filter(f => f.matchType === 'final');
+
+  const getPaddedStage = (fixturesList: any[], size: number) => {
+    const list = [...fixturesList].slice(0, size);
+    while (list.length < size) {
+      list.push(null);
+    }
+    return list;
+  };
+
+  const sortedGroups = Object.keys(groupRankings).sort();
+  const qualifiersCount = (tournament?.groupQualifiers !== undefined && tournament?.groupQualifiers !== null) ? Number(tournament.groupQualifiers) : 2;
+  const totalQualifiers = sortedGroups.length * qualifiersCount;
+
+  const showPQ = preQuarters.length > 0 || totalQualifiers >= 16;
+  const showQF = true;
+  const showSF = true;
+  const showFinal = true;
+
+  let colsCount = 0;
+  if (showPQ) colsCount++;
+  if (showQF) colsCount++;
+  if (showSF) colsCount++;
+  if (showFinal) colsCount++;
+
+  const gridColsClass = 
+    colsCount === 4 ? 'grid-cols-4' : 
+    colsCount === 3 ? 'grid-cols-3' : 
+    colsCount === 2 ? 'grid-cols-2' : 
+    'grid-cols-1';
 
   // Helper to determine points delta based on matchType (League: 5 | QF: 10 | SF: 15 | Final: 25)
   const getPointsDelta = (fixture?: any) => {
@@ -1181,11 +1112,39 @@ export default function PointsTable({
     }
   };
 
+  const crossoverGroups = (g1: any[], g2: any[], N: number) => {
+    const pairs: Array<{ p1: any; p2: any }> = [];
+    const half = Math.floor(N / 2);
+    // G1 top half vs G2 bottom half
+    for (let i = 0; i < half; i++) {
+      const p1 = g1[i];
+      const p2 = g2[N - 1 - i];
+      if (p1 && p2) pairs.push({ p1, p2 });
+    }
+    // G2 top half vs G1 bottom half
+    for (let i = 0; i < N - half; i++) {
+      const p1 = g2[i];
+      const p2 = g1[N - 1 - i];
+      if (p1 && p2) pairs.push({ p1, p2 });
+    }
+    return pairs;
+  };
+
+  const seedWithinGroup = (g: any[], count: number) => {
+    const pairs: Array<{ p1: any; p2: any }> = [];
+    for (let i = 0; i < Math.floor(count / 2); i++) {
+      const p1 = g[i];
+      const p2 = g[count - 1 - i];
+      if (p1 && p2) pairs.push({ p1, p2 });
+    }
+    return pairs;
+  };
+
   // Automated Bracket Generation triggers
   const autoGeneratePreQuarters = async () => {
     const sortedGroups = Object.keys(groupRankings).sort();
-    if (sortedGroups.length < 2) {
-      alert("You need at least 2 groups with matches to automatically seed Pre-Quarters.");
+    if (sortedGroups.length === 0) {
+      alert("Standings are empty. Please input league match scores first.");
       return;
     }
 
@@ -1194,40 +1153,25 @@ export default function PointsTable({
       const batch = writeBatch(db);
       const fixturesCol = collection(db, `tournaments/${tournamentId}/fixtures`);
 
-      const pairings: Array<{ p1: StandingPlayer; p2: StandingPlayer }> = [];
+      const pairings: Array<{ p1: any; p2: any }> = [];
+      const qualifiersCount = (tournament?.groupQualifiers !== undefined && tournament?.groupQualifiers !== null) ? Number(tournament.groupQualifiers) : 2;
 
-      // If we have 2 groups: top 8 of Group A vs top 8 of Group B
-      if (sortedGroups.length === 2) {
-        const gA = groupRankings[sortedGroups[0]] || [];
-        const gB = groupRankings[sortedGroups[1]] || [];
-        for (let i = 0; i < 8; i++) {
-          if (gA[i] && gB[7 - i]) {
-            pairings.push({ p1: gA[i], p2: gB[7 - i] });
-          }
-        }
-      } else if (sortedGroups.length === 4) {
-        const gA = groupRankings[sortedGroups[0]] || [];
-        const gB = groupRankings[sortedGroups[1]] || [];
-        const gC = groupRankings[sortedGroups[2]] || [];
-        const gD = groupRankings[sortedGroups[3]] || [];
-        
-        if (gA[0] && gB[3]) pairings.push({ p1: gA[0], p2: gB[3] });
-        if (gA[1] && gB[2]) pairings.push({ p1: gA[1], p2: gB[2] });
-        if (gB[0] && gA[3]) pairings.push({ p1: gB[0], p2: gA[3] });
-        if (gB[1] && gA[2]) pairings.push({ p1: gB[1], p2: gA[2] });
-
-        if (gC[0] && gD[3]) pairings.push({ p1: gC[0], p2: gD[3] });
-        if (gC[1] && gD[2]) pairings.push({ p1: gC[1], p2: gD[2] });
-        if (gD[0] && gC[3]) pairings.push({ p1: gD[0], p2: gC[3] });
-        if (gD[1] && gC[2]) pairings.push({ p1: gD[1], p2: gC[2] });
+      if (sortedGroups.length === 1) {
+        // Seed within the single group
+        const g1 = groupRankings[sortedGroups[0]] || [];
+        pairings.push(...seedWithinGroup(g1, 16));
       } else {
-        // Fallback pair adjacent groups
+        // Crossover between adjacent groups
         for (let gIdx = 0; gIdx < sortedGroups.length; gIdx += 2) {
-          if (sortedGroups[gIdx] && sortedGroups[gIdx + 1]) {
-            const g1 = groupRankings[sortedGroups[gIdx]] || [];
-            const g2 = groupRankings[sortedGroups[gIdx + 1]] || [];
-            if (g1[0] && g2[1]) pairings.push({ p1: g1[0], p2: g2[1] });
-            if (g2[0] && g1[1]) pairings.push({ p1: g2[0], p2: g1[1] });
+          const g1Name = sortedGroups[gIdx];
+          const g2Name = sortedGroups[gIdx + 1];
+          if (g1Name && g2Name) {
+            const g1 = groupRankings[g1Name] || [];
+            const g2 = groupRankings[g2Name] || [];
+            pairings.push(...crossoverGroups(g1, g2, qualifiersCount));
+          } else if (g1Name) {
+            const g1 = groupRankings[g1Name] || [];
+            pairings.push(...seedWithinGroup(g1, qualifiersCount));
           }
         }
       }
@@ -1318,8 +1262,8 @@ export default function PointsTable({
     }
 
     const sortedGroups = Object.keys(groupRankings).sort();
-    if (sortedGroups.length < 2) {
-      alert("You need at least 2 groups with matches to automatically seed Quarter-Finals.");
+    if (sortedGroups.length === 0) {
+      alert("Standings are empty. Please input league match scores first.");
       return;
     }
 
@@ -1328,25 +1272,26 @@ export default function PointsTable({
       const batch = writeBatch(db);
       const fixturesCol = collection(db, `tournaments/${tournamentId}/fixtures`);
 
-      // Determine seeds
-      // Seed 1: Group A 1st vs Group B 2nd
-      // Seed 2: Group B 1st vs Group A 2nd
-      // If we have C and D groups:
-      // Seed 3: Group C 1st vs Group D 2nd
-      // Seed 4: Group D 1st vs Group C 2nd
-      const gA = groupRankings[sortedGroups[0]] || [];
-      const gB = groupRankings[sortedGroups[1]] || [];
-      const gC = sortedGroups[2] ? groupRankings[sortedGroups[2]] : [];
-      const gD = sortedGroups[3] ? groupRankings[sortedGroups[3]] : [];
+      const pairings: Array<{ p1: any; p2: any }> = [];
+      const qualifiersCount = (tournament?.groupQualifiers !== undefined && tournament?.groupQualifiers !== null) ? Number(tournament.groupQualifiers) : 2;
 
-      const pairings: Array<{ p1: StandingPlayer; p2: StandingPlayer }> = [];
-
-      if (gA[0] && gB[1]) pairings.push({ p1: gA[0], p2: gB[1] });
-      if (gB[0] && gA[1]) pairings.push({ p1: gB[0], p2: gA[1] });
-
-      if (sortedGroups.length >= 4) {
-        if (gC[0] && gD[1]) pairings.push({ p1: gC[0], p2: gD[1] });
-        if (gD[0] && gC[1]) pairings.push({ p1: gD[0], p2: gC[1] });
+      if (sortedGroups.length === 1) {
+        const g1 = groupRankings[sortedGroups[0]] || [];
+        pairings.push(...seedWithinGroup(g1, 8));
+      } else {
+        // Crossover between adjacent groups
+        for (let gIdx = 0; gIdx < sortedGroups.length; gIdx += 2) {
+          const g1Name = sortedGroups[gIdx];
+          const g2Name = sortedGroups[gIdx + 1];
+          if (g1Name && g2Name) {
+            const g1 = groupRankings[g1Name] || [];
+            const g2 = groupRankings[g2Name] || [];
+            pairings.push(...crossoverGroups(g1, g2, qualifiersCount));
+          } else if (g1Name) {
+            const g1 = groupRankings[g1Name] || [];
+            pairings.push(...seedWithinGroup(g1, qualifiersCount));
+          }
+        }
       }
 
       if (pairings.length === 0) {
@@ -1383,15 +1328,12 @@ export default function PointsTable({
   };
 
   const autoGenerateSemis = async () => {
-    // If Quarter finals exist, generate from Quarter-Final winners.
-    // If not, we can generate from 2 Group winners directly!
     try {
       setGenerating(true);
       const batch = writeBatch(db);
       const fixturesCol = collection(db, `tournaments/${tournamentId}/fixtures`);
 
       if (quarters.length > 0) {
-        // Find winners of completed Quarter Finals
         const completedQuarters = quarters.filter(q => q.status === 'completed');
         if (completedQuarters.length < quarters.length) {
           if (!safeConfirm(`Only ${completedQuarters.length} of ${quarters.length} Quarter Finals are finished. Proceed using current winners?`)) {
@@ -1407,85 +1349,74 @@ export default function PointsTable({
           return;
         }
 
-        // Pair up: QF1 Winner vs QF2 Winner, QF3 Winner vs QF4 Winner (if exists)
-        if (winners[0] && winners[1]) {
-          const newDocRef = doc(fixturesCol);
-          batch.set(newDocRef, {
-            player1Id: winners[0]?.id,
-            player1Name: winners[0]?.name,
-            player2Id: winners[1]?.id,
-            player2Name: winners[1]?.name,
-            groupName: 'Semi Finals',
-            matchType: 'semi',
-            pointsTarget: '21',
-            status: 'pending',
-            scores: { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0 },
-            matchId: generateShortId()
-          });
-        }
-
-        if (winners[2] && winners[3]) {
-          const newDocRef = doc(fixturesCol);
-          batch.set(newDocRef, {
-            player1Id: winners[2]?.id,
-            player1Name: winners[2]?.name,
-            player2Id: winners[3]?.id,
-            player2Name: winners[3]?.name,
-            groupName: 'Semi Finals',
-            matchType: 'semi',
-            pointsTarget: '21',
-            status: 'pending',
-            scores: { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0 },
-            matchId: generateShortId()
-          });
+        for (let i = 0; i < winners.length; i += 2) {
+          if (winners[i] && winners[i + 1]) {
+            const newDocRef = doc(fixturesCol);
+            batch.set(newDocRef, {
+              player1Id: winners[i]?.id,
+              player1Name: winners[i]?.name,
+              player2Id: winners[i + 1]?.id,
+              player2Name: winners[i + 1]?.name,
+              groupName: 'Semi Finals',
+              matchType: 'semi',
+              pointsTarget: '21',
+              status: 'pending',
+              scores: { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0 },
+              matchId: generateShortId()
+            });
+          }
         }
       } else {
-        // Seed directly from 2 groups: Winner Group A vs Runner Group B, and Winner Group B vs Runner Group A
         const sortedGroups = Object.keys(groupRankings).sort();
-        if (sortedGroups.length < 2) {
-          alert("At least 2 groups are required to generate Semi Finals from league play.");
-          setGenerating(false);
-          return;
-        }
-
-        const gA = groupRankings[sortedGroups[0]] || [];
-        const gB = groupRankings[sortedGroups[1]] || [];
-
-        if (!gA[0] || !gB[0]) {
+        if (sortedGroups.length === 0) {
           alert("Standings are empty. Please complete league scores first.");
           setGenerating(false);
           return;
         }
 
-        // Match 1
-        const r1 = doc(fixturesCol);
-        batch.set(r1, {
-          player1Id: gA[0].playerId,
-          player1Name: gA[0].playerName,
-          player2Id: gB[1]?.playerId || gB[0].playerId,
-          player2Name: gB[1]?.playerName || gB[0].playerName,
-          groupName: 'Semi Finals',
-          matchType: 'semi',
-          pointsTarget: '21',
-          status: 'pending',
-          scores: { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0 },
-          matchId: generateShortId()
-        });
+        const pairings: Array<{ p1: any; p2: any }> = [];
+        const qualifiersCount = (tournament?.groupQualifiers !== undefined && tournament?.groupQualifiers !== null) ? Number(tournament.groupQualifiers) : 2;
 
-        // Match 2
-        const r2 = doc(fixturesCol);
-        batch.set(r2, {
-          player1Id: gB[0].playerId,
-          player1Name: gB[0].playerName,
-          player2Id: gA[1]?.playerId || gA[0].playerId,
-          player2Name: gA[1]?.playerName || gA[0].playerName,
-          groupName: 'Semi Finals',
-          matchType: 'semi',
-          pointsTarget: '21',
-          status: 'pending',
-          scores: { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0 },
-          matchId: generateShortId()
-        });
+        if (sortedGroups.length === 1) {
+          const g1 = groupRankings[sortedGroups[0]] || [];
+          pairings.push(...seedWithinGroup(g1, 4));
+        } else {
+          for (let gIdx = 0; gIdx < sortedGroups.length; gIdx += 2) {
+            const g1Name = sortedGroups[gIdx];
+            const g2Name = sortedGroups[gIdx + 1];
+            if (g1Name && g2Name) {
+              const g1 = groupRankings[g1Name] || [];
+              const g2 = groupRankings[g2Name] || [];
+              pairings.push(...crossoverGroups(g1, g2, qualifiersCount));
+            } else if (g1Name) {
+              const g1 = groupRankings[g1Name] || [];
+              pairings.push(...seedWithinGroup(g1, qualifiersCount));
+            }
+          }
+        }
+
+        if (pairings.length === 0) {
+          alert("Standings are empty. Please input league match scores first.");
+          setGenerating(false);
+          return;
+        }
+
+        for (let i = 0; i < pairings.length; i++) {
+          const { p1, p2 } = pairings[i];
+          const newDocRef = doc(fixturesCol);
+          batch.set(newDocRef, {
+            player1Id: p1.playerId,
+            player1Name: p1.playerName,
+            player2Id: p2.playerId,
+            player2Name: p2.playerName,
+            groupName: 'Semi Finals',
+            matchType: 'semi',
+            pointsTarget: '21',
+            status: 'pending',
+            scores: { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0 },
+            matchId: generateShortId()
+          });
+        }
       }
 
       await batch.commit();
@@ -1512,7 +1443,6 @@ export default function PointsTable({
         }
       }
 
-      // If semis exist
       if (semis.length > 0) {
         const winners = semis.map(s => getFixtureWinner(s)).filter(Boolean);
         if (winners.length < 2) {
@@ -1535,33 +1465,56 @@ export default function PointsTable({
           matchId: generateShortId()
         });
       } else {
-        // Direct Final from 1 group (Top 1 vs Top 2)
         const sortedGroups = Object.keys(groupRankings).sort();
         if (sortedGroups.length === 0) {
           alert("Standings are empty.");
           setGenerating(false);
           return;
         }
-        const gA = groupRankings[sortedGroups[0]] || [];
-        if (gA.length < 2) {
-          alert("At least 2 league players are required to schedule a Final.");
+
+        const pairings: Array<{ p1: any; p2: any }> = [];
+        const qualifiersCount = (tournament?.groupQualifiers !== undefined && tournament?.groupQualifiers !== null) ? Number(tournament.groupQualifiers) : 2;
+
+        if (sortedGroups.length === 1) {
+          const g1 = groupRankings[sortedGroups[0]] || [];
+          pairings.push(...seedWithinGroup(g1, 2));
+        } else {
+          for (let gIdx = 0; gIdx < sortedGroups.length; gIdx += 2) {
+            const g1Name = sortedGroups[gIdx];
+            const g2Name = sortedGroups[gIdx + 1];
+            if (g1Name && g2Name) {
+              const g1 = groupRankings[g1Name] || [];
+              const g2 = groupRankings[g2Name] || [];
+              pairings.push(...crossoverGroups(g1, g2, qualifiersCount));
+            } else if (g1Name) {
+              const g1 = groupRankings[g1Name] || [];
+              pairings.push(...seedWithinGroup(g1, qualifiersCount));
+            }
+          }
+        }
+
+        if (pairings.length === 0) {
+          alert("Standings are empty.");
           setGenerating(false);
           return;
         }
 
-        const newDocRef = doc(fixturesCol);
-        batch.set(newDocRef, {
-          player1Id: gA[0].playerId,
-          player1Name: gA[0].playerName,
-          player2Id: gA[1].playerId,
-          player2Name: gA[1].playerName,
-          groupName: 'Finals',
-          matchType: 'final',
-          pointsTarget: '21',
-          status: 'pending',
-          scores: { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0 },
-          matchId: generateShortId()
-        });
+        for (let i = 0; i < pairings.length; i++) {
+          const { p1, p2 } = pairings[i];
+          const newDocRef = doc(fixturesCol);
+          batch.set(newDocRef, {
+            player1Id: p1.playerId,
+            player1Name: p1.playerName,
+            player2Id: p2.playerId,
+            player2Name: p2.playerName,
+            groupName: 'Finals',
+            matchType: 'final',
+            pointsTarget: '21',
+            status: 'pending',
+            scores: { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0 },
+            matchId: generateShortId()
+          });
+        }
       }
 
       await batch.commit();
@@ -2058,8 +2011,6 @@ export default function PointsTable({
     const innerRect = inner.getBoundingClientRect();
     const newConnections: Array<{ path: string; isCompleted: boolean }> = [];
 
-    const showPQ = preQuarters.length > 0;
-
     const connectStructuralRounds = (stageA: string, sizeA: number, stageB: string, sizeB: number) => {
       for (let idx = 0; idx < sizeA; idx++) {
         const elA = document.getElementById(`match-card-${stageA}-${idx}`);
@@ -2090,12 +2041,13 @@ export default function PointsTable({
       }
     };
 
-    if (showPQ) {
+    if (showPQ && showQF) {
       connectStructuralRounds('PQ', 8, 'QF', 4);
+    }
+    if (showQF && showSF) {
       connectStructuralRounds('QF', 4, 'SF', 2);
-      connectStructuralRounds('SF', 2, 'FINAL', 1);
-    } else {
-      connectStructuralRounds('QF', 4, 'SF', 2);
+    }
+    if (showSF && showFinal) {
       connectStructuralRounds('SF', 2, 'FINAL', 1);
     }
 
@@ -2324,7 +2276,8 @@ export default function PointsTable({
                       </thead>
                       <tbody className="divide-y divide-slate-100 font-medium">
                         {sortedPlayers.map((p, idx) => {
-                          const isPromoted = idx < 2; // Top 2 qualify
+                          const qualifiersCount = (tournament?.groupQualifiers !== undefined && tournament?.groupQualifiers !== null) ? Number(tournament.groupQualifiers) : 2;
+                          const isPromoted = idx < qualifiersCount; // Dynamic qualify limit!
                           return (
                             <tr 
                               key={p.playerName} 
@@ -2518,65 +2471,75 @@ export default function PointsTable({
                   </svg>
 
                   {/* Symmetrical Columns Row */}
-                  <div className={`relative z-20 grid ${preQuarters.length > 0 ? 'grid-cols-4' : 'grid-cols-3'} gap-16 items-stretch min-h-[720px]`}>
+                  <div className={`relative z-20 grid ${gridColsClass} gap-16 items-stretch min-h-[720px]`}>
                     
                     {/* STAGE PQ: PRE-QUARTERS */}
-                    {preQuarters.length > 0 && (
+                    {showPQ && (
                       <div className="flex flex-col justify-between h-full space-y-4">
                         <div className="bg-slate-900 text-white p-3.5 rounded-2xl flex items-center justify-between shadow-sm">
                           <span className="font-black text-xs uppercase tracking-widest text-indigo-400">Pre-Quarters</span>
-                          <span className="text-[10px] bg-indigo-950 px-2 py-0.5 rounded font-bold font-mono">{preQuarters.length} Matches</span>
+                          <span className="text-[10px] bg-indigo-950 px-2 py-0.5 rounded font-bold font-mono">
+                            {preQuarters.length > 0 ? `${preQuarters.length} Matches` : '8 Slots'}
+                          </span>
                         </div>
                         <div className="flex flex-col justify-around flex-grow py-4 space-y-4">
-                          {preQuarters.map((f, idx) => renderBracketMatchCard(f, idx, 'PQ'))}
+                          {getPaddedStage(preQuarters, 8).map((f, idx) => 
+                            f ? renderBracketMatchCard(f, idx, 'PQ') : renderBracketPlaceholderCard('PQ', idx)
+                          )}
                         </div>
                       </div>
                     )}
 
                     {/* STAGE QF: QUARTER FINALS */}
-                    <div className="flex flex-col justify-between h-full space-y-4">
-                      <div className="bg-slate-900 text-white p-3.5 rounded-2xl flex items-center justify-between shadow-sm">
-                        <span className="font-black text-xs uppercase tracking-widest text-indigo-400">Quarter Finals</span>
-                        <span className="text-[10px] bg-indigo-950 px-2 py-0.5 rounded font-bold font-mono">
-                          {quarters.length > 0 ? `${quarters.length} Matches` : '4 Slots'}
-                        </span>
+                    {showQF && (
+                      <div className="flex flex-col justify-between h-full space-y-4">
+                        <div className="bg-slate-900 text-white p-3.5 rounded-2xl flex items-center justify-between shadow-sm">
+                          <span className="font-black text-xs uppercase tracking-widest text-indigo-400">Quarter Finals</span>
+                          <span className="text-[10px] bg-indigo-950 px-2 py-0.5 rounded font-bold font-mono">
+                            {quarters.length > 0 ? `${quarters.length} Matches` : '4 Slots'}
+                          </span>
+                        </div>
+                        <div className="flex flex-col justify-around flex-grow py-4 space-y-4">
+                          {getPaddedStage(quarters, 4).map((f, idx) => 
+                            f ? renderBracketMatchCard(f, idx, 'QF') : renderBracketPlaceholderCard('QF', idx)
+                          )}
+                        </div>
                       </div>
-                      <div className="flex flex-col justify-around flex-grow py-4 space-y-4">
-                        {(quarters.length > 0 ? quarters : Array(4).fill(null)).map((f, idx) => 
-                          f ? renderBracketMatchCard(f, idx, 'QF') : renderBracketPlaceholderCard('QF', idx)
-                        )}
-                      </div>
-                    </div>
+                    )}
 
                     {/* STAGE SF: SEMI FINALS */}
-                    <div className="flex flex-col justify-between h-full space-y-4">
-                      <div className="bg-slate-900 text-white p-3.5 rounded-2xl flex items-center justify-between shadow-sm">
-                        <span className="font-black text-xs uppercase tracking-widest text-emerald-400">Semi Finals</span>
-                        <span className="text-[10px] bg-emerald-950 px-2 py-0.5 rounded font-bold font-mono">
-                          {semis.length > 0 ? `${semis.length} Matches` : '2 Slots'}
-                        </span>
+                    {showSF && (
+                      <div className="flex flex-col justify-between h-full space-y-4">
+                        <div className="bg-slate-900 text-white p-3.5 rounded-2xl flex items-center justify-between shadow-sm">
+                          <span className="font-black text-xs uppercase tracking-widest text-emerald-400">Semi Finals</span>
+                          <span className="text-[10px] bg-emerald-950 px-2 py-0.5 rounded font-bold font-mono">
+                            {semis.length > 0 ? `${semis.length} Matches` : '2 Slots'}
+                          </span>
+                        </div>
+                        <div className="flex flex-col justify-around flex-grow py-4 space-y-4">
+                          {getPaddedStage(semis, 2).map((f, idx) => 
+                            f ? renderBracketMatchCard(f, idx, 'SF') : renderBracketPlaceholderCard('SF', idx)
+                          )}
+                        </div>
                       </div>
-                      <div className="flex flex-col justify-around flex-grow py-4 space-y-4">
-                        {(semis.length > 0 ? semis : Array(2).fill(null)).map((f, idx) => 
-                          f ? renderBracketMatchCard(f, idx, 'SF') : renderBracketPlaceholderCard('SF', idx)
-                        )}
-                      </div>
-                    </div>
+                    )}
 
                     {/* STAGE FINAL: GRAND FINAL */}
-                    <div className="flex flex-col justify-between h-full space-y-4">
-                      <div className="bg-slate-900 text-white p-3.5 rounded-2xl flex items-center justify-between shadow-sm">
-                        <span className="font-black text-xs uppercase tracking-widest text-amber-400">Grand Final</span>
-                        <span className="text-[10px] bg-amber-950 px-2 py-0.5 rounded font-bold font-mono">
-                          {finals.length > 0 ? '1 Match' : '1 Slot'}
-                        </span>
+                    {showFinal && (
+                      <div className="flex flex-col justify-between h-full space-y-4">
+                        <div className="bg-slate-900 text-white p-3.5 rounded-2xl flex items-center justify-between shadow-sm">
+                          <span className="font-black text-xs uppercase tracking-widest text-amber-400">Grand Final</span>
+                          <span className="text-[10px] bg-amber-950 px-2 py-0.5 rounded font-bold font-mono">
+                            {finals.length > 0 ? '1 Match' : '1 Slot'}
+                          </span>
+                        </div>
+                        <div className="flex flex-col justify-around flex-grow py-4 space-y-4">
+                          {getPaddedStage(finals, 1).map((f, idx) => 
+                            f ? renderBracketMatchCard(f, idx, 'FINAL', true) : renderBracketPlaceholderCard('FINAL', idx)
+                          )}
+                        </div>
                       </div>
-                      <div className="flex flex-col justify-around flex-grow py-4 space-y-4">
-                        {(finals.length > 0 ? finals : Array(1).fill(null)).map((f, idx) => 
-                          f ? renderBracketMatchCard(f, idx, 'FINAL', true) : renderBracketPlaceholderCard('FINAL', idx)
-                        )}
-                      </div>
-                    </div>
+                    )}
 
                   </div>
                 </div>
