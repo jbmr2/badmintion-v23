@@ -175,6 +175,323 @@ async function startServer() {
     }, 1000);
   });
 
+  function calculateStandings(tournament, players, groups, fixtures, matches, playerMap) {
+    const groupedStats = {};
+
+    const isSpecialScoringCategory = (groupName) => {
+      const g = groupName || '';
+      const t = tournament?.name || '';
+      const sport = tournament?.sport || '';
+
+      const sLower = sport.toLowerCase().trim();
+      const isCorrectSport = !sport || sLower.includes('badminton') || sLower.includes('pickle') || sLower.includes('table') || sLower.includes('tennis');
+      if (!isCorrectSport) return false;
+
+      const isTargetCategory = (str) => {
+        const norm = str
+          .toLowerCase()
+          .replace(/['’]/g, '')
+          .replace(/[^a-z0-9]/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+
+        return (
+          norm.includes('womens single') ||
+          norm.includes('women single') ||
+          norm.includes('womens doubles') ||
+          norm.includes('women doubles') ||
+          norm.includes('mixed doubles') ||
+          norm.includes('mix doubles') ||
+          norm.includes('mixed double') ||
+          norm.includes('mix double')
+        );
+      };
+
+      return isTargetCategory(g) || isTargetCategory(t);
+    };
+
+    const isPlayerFemale = (playerId, groupName) => {
+      if (!playerId) return false;
+      const p = players.find(x => x.id === playerId);
+      if (p?.gender?.toLowerCase() === 'female') {
+        return true;
+      }
+      const gLower = (groupName || '').toLowerCase();
+      const tLower = (tournament?.name || '').toLowerCase();
+
+      const matchesWomenOnly = (str) => {
+        return (str.includes('women') || str.includes('female')) && !str.includes('mixed') && !str.includes('mix ');
+      };
+
+      if (matchesWomenOnly(gLower) || matchesWomenOnly(tLower)) {
+        return true;
+      }
+      return false;
+    };
+
+    // Initialize with all groups and players/pairs
+    groups.forEach(group => {
+      groupedStats[group.name] = {};
+      
+      const groupPlayers = players.filter(p => group.playerIds?.includes(p.id));
+      const hasPairs = groupPlayers.some(p => p.pairId);
+
+      if (hasPairs) {
+        const processedPlayerIds = new Set();
+        
+        groupPlayers.forEach(p => {
+          if (processedPlayerIds.has(p.id)) return;
+          
+          if (p.pairId) {
+            const partner = groupPlayers.find(other => other.pairId === p.pairId && other.id !== p.id);
+            if (partner) {
+              const pairName = `${p.name} & ${partner.name}`;
+              groupedStats[group.name][pairName] = {
+                playerId: p.id,
+                partnerId: partner.id,
+                wins: 0, losses: 0, gamesWon: 0, gamesLost: 0, pointsScored: 0, pointsAgainst: 0,
+                femaleBonusPoints: 0
+              };
+              processedPlayerIds.add(p.id);
+              processedPlayerIds.add(partner.id);
+            } else {
+              groupedStats[group.name][p.name] = {
+                playerId: p.id,
+                wins: 0, losses: 0, gamesWon: 0, gamesLost: 0, pointsScored: 0, pointsAgainst: 0,
+                femaleBonusPoints: 0
+              };
+              processedPlayerIds.add(p.id);
+            }
+          } else {
+            groupedStats[group.name][p.name] = {
+              playerId: p.id,
+              wins: 0, losses: 0, gamesWon: 0, gamesLost: 0, pointsScored: 0, pointsAgainst: 0,
+              femaleBonusPoints: 0
+            };
+            processedPlayerIds.add(p.id);
+          }
+        });
+      } else {
+        if (group.playerIds) {
+          group.playerIds.forEach((playerId) => {
+            const playerName = playerMap[playerId];
+            if (playerName) {
+              groupedStats[group.name][playerName] = { 
+                playerId,
+                wins: 0, losses: 0, gamesWon: 0, gamesLost: 0, pointsScored: 0, pointsAgainst: 0,
+                femaleBonusPoints: 0
+              };
+            }
+          });
+        }
+      }
+    });
+
+    const awardedFemaleBonuses = new Set();
+
+    const resolvePlayerName = (id, name) => {
+      const cleanId = (id || '').trim();
+      const cleanName = (name || '').trim();
+      if (!cleanName || cleanName === 'undefined' || cleanName === 'null') {
+        if (cleanId && playerMap && playerMap[cleanId] && playerMap[cleanId] !== 'undefined' && playerMap[cleanId] !== 'null') {
+          return playerMap[cleanId].trim();
+        }
+        return '';
+      }
+      return cleanName;
+    };
+
+    const resolveTeamName = (isDoubles, idA, nameA, idB, nameB, singlesId, singlesName) => {
+      if (isDoubles) {
+        const cleanA = resolvePlayerName(idA, nameA);
+        const cleanB = resolvePlayerName(idB, nameB);
+        if (cleanA && cleanB) return `${cleanA} & ${cleanB}`;
+        if (cleanA) return cleanA;
+        if (cleanB) return cleanB;
+        return 'Unknown Team';
+      } else {
+        const cleanSingles = resolvePlayerName(singlesId, singlesName);
+        return cleanSingles || 'Unknown Player';
+      }
+    };
+
+    matches.forEach(match => {
+      const fixture = fixtures.find(f => f.id === match.fixtureId);
+      if (!fixture || !fixture.groupName) return;
+
+      const groupName = fixture.groupName;
+      const isDoublesMatch = !!(fixture.isDoubles || fixture.player1aId || fixture.player1bId || fixture.player2aId || fixture.player2bId);
+      const p1 = resolveTeamName(
+        isDoublesMatch,
+        fixture.player1aId,
+        fixture.player1aName,
+        fixture.player1bId,
+        fixture.player1bName,
+        fixture.player1Id,
+        fixture.player1Name
+      );
+      const p2 = resolveTeamName(
+        isDoublesMatch,
+        fixture.player2aId,
+        fixture.player2aName,
+        fixture.player2bId,
+        fixture.player2bName,
+        fixture.player2Id,
+        fixture.player2Name
+      );
+      const s = match.scores || {};
+
+      if (fixture.matchType && fixture.matchType !== 'league') return;
+
+      if (!groupedStats[groupName]) groupedStats[groupName] = {};
+      if (!groupedStats[groupName][p1]) {
+        groupedStats[groupName][p1] = { 
+          playerId: isDoublesMatch ? fixture.player1aId : fixture.player1Id, 
+          partnerId: isDoublesMatch ? fixture.player1bId : undefined,
+          wins: 0, losses: 0, gamesWon: 0, gamesLost: 0, pointsScored: 0, pointsAgainst: 0,
+          femaleBonusPoints: 0
+        };
+      }
+      if (!groupedStats[groupName][p2]) {
+        groupedStats[groupName][p2] = { 
+          playerId: isDoublesMatch ? fixture.player2aId : fixture.player2Id, 
+          partnerId: isDoublesMatch ? fixture.player2bId : undefined,
+          wins: 0, losses: 0, gamesWon: 0, gamesLost: 0, pointsScored: 0, pointsAgainst: 0,
+          femaleBonusPoints: 0
+        };
+      }
+
+      // Track female bonus points
+      const team1PlayerIds = [];
+      if (isDoublesMatch) {
+        if (fixture.player1aId) team1PlayerIds.push(fixture.player1aId);
+        if (fixture.player1bId) team1PlayerIds.push(fixture.player1bId);
+        if (team1PlayerIds.length === 0 && fixture.player1Id) team1PlayerIds.push(fixture.player1Id);
+      } else {
+        if (fixture.player1Id) team1PlayerIds.push(fixture.player1Id);
+      }
+
+      const team2PlayerIds = [];
+      if (isDoublesMatch) {
+        if (fixture.player2aId) team2PlayerIds.push(fixture.player2aId);
+        if (fixture.player2bId) team2PlayerIds.push(fixture.player2bId);
+        if (team2PlayerIds.length === 0 && fixture.player2Id) team2PlayerIds.push(fixture.player2Id);
+      } else {
+        if (fixture.player2Id) team2PlayerIds.push(fixture.player2Id);
+      }
+
+      const isSpecial = isSpecialScoringCategory(fixture.groupName);
+
+      if (isSpecial) {
+        const gLower = (fixture.groupName || '').toLowerCase();
+        const tLower = (tournament?.name || '').toLowerCase();
+        const isMixed = gLower.includes('mixed') || gLower.includes('mix ') || gLower.includes('mix_') ||
+                        tLower.includes('mixed') || tLower.includes('mix ');
+
+        if (isMixed) {
+          let femalePlayerId1 = team1PlayerIds.find(pId => isPlayerFemale(pId, fixture.groupName));
+          if (!femalePlayerId1 && team1PlayerIds.length > 0) femalePlayerId1 = team1PlayerIds[0];
+          if (femalePlayerId1) {
+            if (!awardedFemaleBonuses.has(femalePlayerId1)) {
+              awardedFemaleBonuses.add(femalePlayerId1);
+              groupedStats[groupName][p1].femaleBonusPoints = (groupedStats[groupName][p1].femaleBonusPoints || 0) + 5;
+            }
+          }
+
+          let femalePlayerId2 = team2PlayerIds.find(pId => isPlayerFemale(pId, fixture.groupName));
+          if (!femalePlayerId2 && team2PlayerIds.length > 0) femalePlayerId2 = team2PlayerIds[0];
+          if (femalePlayerId2) {
+            if (!awardedFemaleBonuses.has(femalePlayerId2)) {
+              awardedFemaleBonuses.add(femalePlayerId2);
+              groupedStats[groupName][p2].femaleBonusPoints = (groupedStats[groupName][p2].femaleBonusPoints || 0) + 5;
+            }
+          }
+        } else {
+          team1PlayerIds.forEach(pId => {
+            if (isPlayerFemale(pId, fixture.groupName)) {
+              if (!awardedFemaleBonuses.has(pId)) {
+                awardedFemaleBonuses.add(pId);
+                groupedStats[groupName][p1].femaleBonusPoints = (groupedStats[groupName][p1].femaleBonusPoints || 0) + 5;
+              }
+            }
+          });
+          team2PlayerIds.forEach(pId => {
+            if (isPlayerFemale(pId, fixture.groupName)) {
+              if (!awardedFemaleBonuses.has(pId)) {
+                awardedFemaleBonuses.add(pId);
+                groupedStats[groupName][p2].femaleBonusPoints = (groupedStats[groupName][p2].femaleBonusPoints || 0) + 5;
+              }
+            }
+          });
+        }
+      }
+
+      if (match.winner === 'player1') groupedStats[groupName][p1].wins++;
+      else if (match.winner === 'player2') groupedStats[groupName][p1].losses++;
+
+      groupedStats[groupName][p1].gamesWon += match.p1Games || 0;
+      groupedStats[groupName][p1].gamesLost += match.p2Games || 0;
+      groupedStats[groupName][p1].pointsScored += (s.p1g1 || 0) + (s.p1g2 || 0) + (s.p1g3 || 0) + (s.p1g4 || 0) + (s.p1g5 || 0);
+      groupedStats[groupName][p1].pointsAgainst += (s.p2g1 || 0) + (s.p2g2 || 0) + (s.p2g3 || 0) + (s.p2g4 || 0) + (s.p2g5 || 0);
+
+      if (match.winner === 'player2') groupedStats[groupName][p2].wins++;
+      else if (match.winner === 'player1') groupedStats[groupName][p2].losses++;
+
+      groupedStats[groupName][p2].gamesWon += match.p2Games || 0;
+      groupedStats[groupName][p2].gamesLost += match.p1Games || 0;
+      groupedStats[groupName][p2].pointsScored += (s.p2g1 || 0) + (s.p2g2 || 0) + (s.p2g3 || 0) + (s.p2g4 || 0) + (s.p2g5 || 0);
+      groupedStats[groupName][p2].pointsAgainst += (s.p1g1 || 0) + (s.p1g2 || 0) + (s.p1g3 || 0) + (s.p1g4 || 0) + (s.p1g5 || 0);
+    });
+
+    const isRoundRobinA = (tournament.tournamentType || '').toLowerCase().includes('round robin a') || (tournament.tournamentType || '').toLowerCase().includes('robin a');
+    const winPointsValue = tournament.winPoints !== undefined ? Number(tournament.winPoints) : 2;
+    const lossPointsValue = tournament.lossPoints !== undefined ? Number(tournament.lossPoints) : 0;
+
+    const standings = {};
+    Object.entries(groupedStats).forEach(([groupName, groupPlayers]) => {
+      const gLower = (groupName || '').toLowerCase();
+      const tLower = (tournament?.name || '').toLowerCase();
+      const isFamilyGroup = gLower.includes('family') || gLower.includes('kids') || gLower.includes('kid') ||
+                            tLower.includes('family') || tLower.includes('kids') || tLower.includes('kid');
+
+      standings[groupName] = Object.entries(groupPlayers).map(([playerName, stats]) => {
+        const played = stats.wins + stats.losses;
+        let matchPoints = 0;
+        if (!isFamilyGroup) {
+          matchPoints = (stats.wins * winPointsValue) + (stats.losses * lossPointsValue) + (stats.femaleBonusPoints || 0);
+        }
+        const gameDiff = stats.gamesWon - stats.gamesLost;
+        const pointDiff = stats.pointsScored - stats.pointsAgainst;
+        return {
+          playerId: stats.playerId,
+          partnerId: stats.partnerId,
+          playerName,
+          played,
+          wins: stats.wins,
+          losses: stats.losses,
+          matchPoints,
+          gamesWon: stats.gamesWon,
+          gamesLost: stats.gamesLost,
+          gameDiff,
+          pointsScored: stats.pointsScored,
+          pointsAgainst: stats.pointsAgainst,
+          pointDiff,
+          femaleBonusPoints: stats.femaleBonusPoints || 0
+        };
+      }).sort((a, b) => {
+        if (isRoundRobinA) {
+          if (b.wins !== a.wins) return b.wins - a.wins;
+        }
+        if (b.matchPoints !== a.matchPoints) return b.matchPoints - a.matchPoints;
+        if (b.gameDiff !== a.gameDiff) return b.gameDiff - a.gameDiff;
+        if (b.pointDiff !== a.pointDiff) return b.pointDiff - a.pointDiff;
+        return 0;
+      });
+    });
+
+    return standings;
+  }
+
   // GET all tournaments
   app.get('/api/tournaments', checkDb, async (req, res) => {
     try {
@@ -294,93 +611,7 @@ async function startServer() {
         const roots = rootsSnap.docs.map(d => ({ id: d.id, ...d.data() }));
 
         // 6. Calculate standings
-        const groupedStats = {};
-        groups.forEach(group => {
-          groupedStats[group.name] = {};
-          if (group.playerIds) {
-            group.playerIds.forEach(playerId => {
-              const playerName = playerMap[playerId];
-              if (playerName) {
-                groupedStats[group.name][playerName] = {
-                  playerId,
-                  wins: 0, losses: 0, gamesWon: 0, gamesLost: 0, pointsScored: 0, pointsAgainst: 0
-                };
-              }
-            });
-          }
-        });
-
-        matches.forEach(match => {
-          const fixture = fixtures.find(f => f.id === match.fixtureId);
-          if (!fixture || !fixture.groupName) return;
-
-          const groupName = fixture.groupName;
-          const p1 = fixture.player1Name;
-          const p2 = fixture.player2Name;
-          const s = match.scores;
-
-          if (fixture.matchType && fixture.matchType !== 'league') return;
-
-          if (!groupedStats[groupName]) groupedStats[groupName] = {};
-          if (!groupedStats[groupName][p1]) {
-            groupedStats[groupName][p1] = { playerId: fixture.player1Id, wins: 0, losses: 0, gamesWon: 0, gamesLost: 0, pointsScored: 0, pointsAgainst: 0 };
-          }
-          if (!groupedStats[groupName][p2]) {
-            groupedStats[groupName][p2] = { playerId: fixture.player2Id, wins: 0, losses: 0, gamesWon: 0, gamesLost: 0, pointsScored: 0, pointsAgainst: 0 };
-          }
-
-          if (match.winner === 'player1') groupedStats[groupName][p1].wins++;
-          else if (match.winner === 'player2') groupedStats[groupName][p1].losses++;
-
-          groupedStats[groupName][p1].gamesWon += match.p1Games || 0;
-          groupedStats[groupName][p1].gamesLost += match.p2Games || 0;
-          groupedStats[groupName][p1].pointsScored += (s.p1g1 || 0) + (s.p1g2 || 0) + (s.p1g3 || 0);
-          groupedStats[groupName][p1].pointsAgainst += (s.p2g1 || 0) + (s.p2g2 || 0) + (s.p2g3 || 0);
-
-          if (match.winner === 'player2') groupedStats[groupName][p2].wins++;
-          else if (match.winner === 'player1') groupedStats[groupName][p2].losses++;
-
-          groupedStats[groupName][p2].gamesWon += match.p2Games || 0;
-          groupedStats[groupName][p2].gamesLost += match.p1Games || 0;
-          groupedStats[groupName][p2].pointsScored += (s.p2g1 || 0) + (s.p2g2 || 0) + (s.p2g3 || 0);
-          groupedStats[groupName][p2].pointsAgainst += (s.p1g1 || 0) + (s.p1g2 || 0) + (s.p1g3 || 0);
-        });
-
-        const isRoundRobinA = (t.tournamentType || '').toLowerCase().includes('round robin a') || (t.tournamentType || '').toLowerCase().includes('robin a');
-        const winPointsValue = t.winPoints !== undefined ? Number(t.winPoints) : 2;
-        const lossPointsValue = t.lossPoints !== undefined ? Number(t.lossPoints) : 0;
-
-        const standings = {};
-        Object.entries(groupedStats).forEach(([groupName, groupPlayers]) => {
-          standings[groupName] = Object.entries(groupPlayers).map(([playerName, stats]) => {
-            const played = stats.wins + stats.losses;
-            const matchPoints = (stats.wins * winPointsValue) + (stats.losses * lossPointsValue);
-            const gameDiff = stats.gamesWon - stats.gamesLost;
-            const pointDiff = stats.pointsScored - stats.pointsAgainst;
-            return {
-              playerId: stats.playerId,
-              playerName,
-              played,
-              wins: stats.wins,
-              losses: stats.losses,
-              matchPoints,
-              gamesWon: stats.gamesWon,
-              gamesLost: stats.gamesLost,
-              gameDiff,
-              pointsScored: stats.pointsScored,
-              pointsAgainst: stats.pointsAgainst,
-              pointDiff
-            };
-          }).sort((a, b) => {
-            if (isRoundRobinA) {
-              if (b.wins !== a.wins) return b.wins - a.wins;
-            }
-            if (b.matchPoints !== a.matchPoints) return b.matchPoints - a.matchPoints;
-            if (b.gameDiff !== a.gameDiff) return b.gameDiff - a.gameDiff;
-            if (b.pointDiff !== a.pointDiff) return b.pointDiff - a.pointDiff;
-            return 0;
-          });
-        });
+        const standings = calculateStandings(t, players, groups, fixtures, matches, playerMap);
 
         return {
           id: tournamentId,
@@ -417,7 +648,15 @@ async function startServer() {
     };
 
     consolidatedTournaments.forEach(item => {
-      const sportRaw = (item.tournament.sport || item.tournament.tournamentType || 'badminton').toLowerCase();
+      let sport = item.tournament.sport || '';
+      if (!sport || sport === 'undefined' || sport === 'null') {
+        const nameLower = (item.tournament.name || '').toLowerCase();
+        if (nameLower.includes('badminton')) sport = 'badminton';
+        else if (nameLower.includes('table tennis') || nameLower.includes('table_tennis') || nameLower.includes('tt')) sport = 'table_tennis';
+        else if (nameLower.includes('pickleball') || nameLower.includes('pickle')) sport = 'pickleball';
+        else sport = 'badminton';
+      }
+      const sportRaw = sport.toLowerCase();
       if (sportRaw.includes('badminton')) {
         bySport.badminton.push(item);
       } else if (sportRaw.includes('table_tennis') || sportRaw.includes('table tennis') || sportRaw.includes('tt')) {
@@ -1387,6 +1626,51 @@ async function startServer() {
           });
 
           await Promise.all(playersPromises);
+
+          // Fallback: Check if there are tournament players not in playerHierarchyMap and map them by mobile and global players registry
+          try {
+            const [tourneyPlayersSnap, globalPlayersSnap] = await Promise.all([
+              getDocs(collection(db, `tournaments/${tournamentId}/players`)),
+              getDocs(collection(db, 'players')).catch(() => null)
+            ]);
+
+            if (tourneyPlayersSnap && globalPlayersSnap) {
+              const globalPlayersByMobile = {};
+              globalPlayersSnap.docs.forEach(doc => {
+                const data = doc.data();
+                if (data && data.mobile) {
+                  globalPlayersByMobile[data.mobile.trim()] = { id: doc.id, ...data };
+                }
+              });
+
+              tourneyPlayersSnap.docs.forEach(pDoc => {
+                const pId = pDoc.id;
+                if (playerHierarchyMap[pId]) return;
+
+                const pData = pDoc.data();
+                if (pData && pData.mobile) {
+                  const mobileNorm = pData.mobile.trim();
+                  const gp = globalPlayersByMobile[mobileNorm];
+                  if (gp && gp.l2) {
+                    const chapterName = gp.l2.trim().toLowerCase();
+                    const matchedL2 = level2s.find(l2Item => l2Item.name && l2Item.name.trim().toLowerCase() === chapterName);
+                    if (matchedL2) {
+                      playerHierarchyMap[pId] = {
+                        level1Id: matchedL2.level1Id,
+                        level1Name: matchedL2.level1Name || '',
+                        level2Id: matchedL2.id,
+                        level2Name: matchedL2.name || '',
+                        rootId: matchedL2.rootId,
+                        rootName: matchedL2.rootName || ''
+                      };
+                    }
+                  }
+                }
+              });
+            }
+          } catch (fallbackErr) {
+            console.error("Error in getPlayerHierarchyMap fallback:", fallbackErr);
+          }
         }
       } catch (err) {
         console.error("Error building player hierarchy map:", err);
@@ -1658,6 +1942,54 @@ async function startServer() {
           });
           const playersArrays = await Promise.all(playersPromises);
           assignedPlayers = playersArrays.flat();
+
+          // Fallback: Check if there are tournament players not in assignedPlayers and map them by mobile and global players registry
+          try {
+            const [tourneyPlayersSnap, globalPlayersSnap] = await Promise.all([
+              getDocs(collection(db, `tournaments/${tournamentId}/players`)),
+              getDocs(collection(db, 'players')).catch(() => null)
+            ]);
+
+            if (tourneyPlayersSnap && globalPlayersSnap) {
+              const globalPlayersByMobile = {};
+              globalPlayersSnap.docs.forEach(doc => {
+                const data = doc.data();
+                if (data && data.mobile) {
+                  globalPlayersByMobile[data.mobile.trim()] = { id: doc.id, ...data };
+                }
+              });
+
+              const assignedPlayerIds = new Set(assignedPlayers.map(p => p.id));
+              tourneyPlayersSnap.docs.forEach(pDoc => {
+                const pId = pDoc.id;
+                if (assignedPlayerIds.has(pId)) return;
+
+                const pData = pDoc.data();
+                if (pData && pData.mobile) {
+                  const mobileNorm = pData.mobile.trim();
+                  const gp = globalPlayersByMobile[mobileNorm];
+                  if (gp && gp.l2) {
+                    const chapterName = gp.l2.trim().toLowerCase();
+                    const matchedL2 = level2s.find(l2Item => l2Item.name && l2Item.name.trim().toLowerCase() === chapterName);
+                    if (matchedL2) {
+                      assignedPlayers.push({
+                        id: pId,
+                        level2Id: matchedL2.id,
+                        level2Name: matchedL2.name || '',
+                        level1Id: matchedL2.level1Id,
+                        level1Name: matchedL2.level1Name || '',
+                        rootId: matchedL2.rootId,
+                        rootName: matchedL2.rootName || '',
+                        ...pData
+                      });
+                    }
+                  }
+                }
+              });
+            }
+          } catch (fallbackErr) {
+            console.error("Error in hierarchy endpoint fallback:", fallbackErr);
+          }
         }
 
         const data = {
@@ -1733,94 +2065,8 @@ async function startServer() {
       const matchesSnap = await getDocs(collection(db, `tournaments/${tournamentId}/matches`));
       const matches = matchesSnap.docs.map(d => ({ id: d.id, ...d.data() }));
 
-      // Calculate standings grouping by groupName
-      const groupedStats = {};
-      groups.forEach(group => {
-        groupedStats[group.name] = {};
-        if (group.playerIds) {
-          group.playerIds.forEach(playerId => {
-            const playerName = playerMap[playerId];
-            if (playerName) {
-              groupedStats[group.name][playerName] = {
-                playerId,
-                wins: 0, losses: 0, gamesWon: 0, gamesLost: 0, pointsScored: 0, pointsAgainst: 0
-              };
-            }
-          });
-        }
-      });
-
-      matches.forEach(match => {
-        const fixture = fixtures.find(f => f.id === match.fixtureId);
-        if (!fixture || !fixture.groupName) return;
-
-        const groupName = fixture.groupName;
-        const p1 = fixture.player1Name;
-        const p2 = fixture.player2Name;
-        const s = match.scores;
-
-        if (fixture.matchType && fixture.matchType !== 'league') return;
-
-        if (!groupedStats[groupName]) groupedStats[groupName] = {};
-        if (!groupedStats[groupName][p1]) {
-          groupedStats[groupName][p1] = { playerId: fixture.player1Id, wins: 0, losses: 0, gamesWon: 0, gamesLost: 0, pointsScored: 0, pointsAgainst: 0 };
-        }
-        if (!groupedStats[groupName][p2]) {
-          groupedStats[groupName][p2] = { playerId: fixture.player2Id, wins: 0, losses: 0, gamesWon: 0, gamesLost: 0, pointsScored: 0, pointsAgainst: 0 };
-        }
-
-        if (match.winner === 'player1') groupedStats[groupName][p1].wins++;
-        else if (match.winner === 'player2') groupedStats[groupName][p1].losses++;
-
-        groupedStats[groupName][p1].gamesWon += match.p1Games || 0;
-        groupedStats[groupName][p1].gamesLost += match.p2Games || 0;
-        groupedStats[groupName][p1].pointsScored += (s.p1g1 || 0) + (s.p1g2 || 0) + (s.p1g3 || 0);
-        groupedStats[groupName][p1].pointsAgainst += (s.p2g1 || 0) + (s.p2g2 || 0) + (s.p2g3 || 0);
-
-        if (match.winner === 'player2') groupedStats[groupName][p2].wins++;
-        else if (match.winner === 'player1') groupedStats[groupName][p2].losses++;
-
-        groupedStats[groupName][p2].gamesWon += match.p2Games || 0;
-        groupedStats[groupName][p2].gamesLost += match.p1Games || 0;
-        groupedStats[groupName][p2].pointsScored += (s.p2g1 || 0) + (s.p2g2 || 0) + (s.p2g3 || 0);
-        groupedStats[groupName][p2].pointsAgainst += (s.p1g1 || 0) + (s.p1g2 || 0) + (s.p1g3 || 0);
-      });
-
-      const isRoundRobinA = (tournamentData.tournamentType || '').toLowerCase().includes('round robin a') || (tournamentData.tournamentType || '').toLowerCase().includes('robin a');
-      const winPointsValue = tournamentData.winPoints !== undefined ? Number(tournamentData.winPoints) : 2;
-      const lossPointsValue = tournamentData.lossPoints !== undefined ? Number(tournamentData.lossPoints) : 0;
-
-      const standings = {};
-      Object.entries(groupedStats).forEach(([groupName, groupPlayers]) => {
-        standings[groupName] = Object.entries(groupPlayers).map(([playerName, stats]) => {
-          const played = stats.wins + stats.losses;
-          const matchPoints = (stats.wins * winPointsValue) + (stats.losses * lossPointsValue);
-          const gameDiff = stats.gamesWon - stats.gamesLost;
-          const pointDiff = stats.pointsScored - stats.pointsAgainst;
-          return {
-            playerId: stats.playerId,
-            playerName,
-            played,
-            wins: stats.wins,
-            losses: stats.losses,
-            matchPoints,
-            gamesWon: stats.gamesWon,
-            gamesLost: stats.gamesLost,
-            gameDiff,
-            pointsScored: stats.pointsScored,
-            pointsAgainst: stats.pointsAgainst,
-            pointDiff
-          };
-        }).sort((a, b) => {
-          if (isRoundRobinA) {
-            if (b.wins !== a.wins) return b.wins - a.wins;
-          }
-          if (b.matchPoints !== a.matchPoints) return b.matchPoints - a.matchPoints;
-          if (b.gameDiff !== a.gameDiff) return b.gameDiff - a.gameDiff;
-          if (b.pointDiff !== a.pointDiff) return b.pointDiff - a.pointDiff;
-          return 0;
-        });
-      });
+      // 6. Calculate standings
+      const standings = calculateStandings(tournamentData, players, groups, fixtures, matches, playerMap);
 
       res.json({
         tournamentId,
@@ -1896,93 +2142,7 @@ async function startServer() {
       const roots = rootsSnap.docs.map(d => ({ id: d.id, ...d.data() }));
 
       // 7. Calculate standings
-      const groupedStats = {};
-      groups.forEach(group => {
-        groupedStats[group.name] = {};
-        if (group.playerIds) {
-          group.playerIds.forEach(playerId => {
-            const playerName = playerMap[playerId];
-            if (playerName) {
-              groupedStats[group.name][playerName] = {
-                playerId,
-                wins: 0, losses: 0, gamesWon: 0, gamesLost: 0, pointsScored: 0, pointsAgainst: 0
-              };
-            }
-          });
-        }
-      });
-
-      matches.forEach(match => {
-        const fixture = fixtures.find(f => f.id === match.fixtureId);
-        if (!fixture || !fixture.groupName) return;
-
-        const groupName = fixture.groupName;
-        const p1 = fixture.player1Name;
-        const p2 = fixture.player2Name;
-        const s = match.scores;
-
-        if (fixture.matchType && fixture.matchType !== 'league') return;
-
-        if (!groupedStats[groupName]) groupedStats[groupName] = {};
-        if (!groupedStats[groupName][p1]) {
-          groupedStats[groupName][p1] = { playerId: fixture.player1Id, wins: 0, losses: 0, gamesWon: 0, gamesLost: 0, pointsScored: 0, pointsAgainst: 0 };
-        }
-        if (!groupedStats[groupName][p2]) {
-          groupedStats[groupName][p2] = { playerId: fixture.player2Id, wins: 0, losses: 0, gamesWon: 0, gamesLost: 0, pointsScored: 0, pointsAgainst: 0 };
-        }
-
-        if (match.winner === 'player1') groupedStats[groupName][p1].wins++;
-        else if (match.winner === 'player2') groupedStats[groupName][p1].losses++;
-
-        groupedStats[groupName][p1].gamesWon += match.p1Games || 0;
-        groupedStats[groupName][p1].gamesLost += match.p2Games || 0;
-        groupedStats[groupName][p1].pointsScored += (s.p1g1 || 0) + (s.p1g2 || 0) + (s.p1g3 || 0);
-        groupedStats[groupName][p1].pointsAgainst += (s.p2g1 || 0) + (s.p2g2 || 0) + (s.p2g3 || 0);
-
-        if (match.winner === 'player2') groupedStats[groupName][p2].wins++;
-        else if (match.winner === 'player1') groupedStats[groupName][p2].losses++;
-
-        groupedStats[groupName][p2].gamesWon += match.p2Games || 0;
-        groupedStats[groupName][p2].gamesLost += match.p1Games || 0;
-        groupedStats[groupName][p2].pointsScored += (s.p2g1 || 0) + (s.p2g2 || 0) + (s.p2g3 || 0);
-        groupedStats[groupName][p2].pointsAgainst += (s.p1g1 || 0) + (s.p1g2 || 0) + (s.p1g3 || 0);
-      });
-
-      const isRoundRobinA = (tournamentData.tournamentType || '').toLowerCase().includes('round robin a') || (tournamentData.tournamentType || '').toLowerCase().includes('robin a');
-      const winPointsValue = tournamentData.winPoints !== undefined ? Number(tournamentData.winPoints) : 2;
-      const lossPointsValue = tournamentData.lossPoints !== undefined ? Number(tournamentData.lossPoints) : 0;
-
-      const standings = {};
-      Object.entries(groupedStats).forEach(([groupName, groupPlayers]) => {
-        standings[groupName] = Object.entries(groupPlayers).map(([playerName, stats]) => {
-          const played = stats.wins + stats.losses;
-          const matchPoints = (stats.wins * winPointsValue) + (stats.losses * lossPointsValue);
-          const gameDiff = stats.gamesWon - stats.gamesLost;
-          const pointDiff = stats.pointsScored - stats.pointsAgainst;
-          return {
-            playerId: stats.playerId,
-            playerName,
-            played,
-            wins: stats.wins,
-            losses: stats.losses,
-            matchPoints,
-            gamesWon: stats.gamesWon,
-            gamesLost: stats.gamesLost,
-            gameDiff,
-            pointsScored: stats.pointsScored,
-            pointsAgainst: stats.pointsAgainst,
-            pointDiff
-          };
-        }).sort((a, b) => {
-          if (isRoundRobinA) {
-            if (b.wins !== a.wins) return b.wins - a.wins;
-          }
-          if (b.matchPoints !== a.matchPoints) return b.matchPoints - a.matchPoints;
-          if (b.gameDiff !== a.gameDiff) return b.gameDiff - a.gameDiff;
-          if (b.pointDiff !== a.pointDiff) return b.pointDiff - a.pointDiff;
-          return 0;
-        });
-      });
+      const standings = calculateStandings(tournamentData, players, groups, fixtures, matches, playerMap);
 
       res.json({
         tournament: tournamentData,

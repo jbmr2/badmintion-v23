@@ -64,6 +64,7 @@ interface StandingPlayer {
   pointsScored: number;
   pointsAgainst: number;
   pointDiff: number;
+  femaleBonusPoints?: number;
 }
 
 export default function PointsTable({ 
@@ -108,26 +109,37 @@ export default function PointsTable({
         .trim();
 
       return (
-        norm.includes('womens single open category') ||
-        norm.includes('women single open category') ||
-        norm.includes('womens single 35 plus') ||
-        norm.includes('women single 35 plus') ||
-        norm.includes('womens doubles open category') ||
-        norm.includes('women doubles open category') ||
-        norm.includes('womens doubles 35 plus') ||
-        norm.includes('women doubles 35 plus') ||
-        norm.includes('mixed doubles open category') ||
-        norm.includes('mix doubles open category')
+        norm.includes('womens single') ||
+        norm.includes('women single') ||
+        norm.includes('womens doubles') ||
+        norm.includes('women doubles') ||
+        norm.includes('mixed doubles') ||
+        norm.includes('mix doubles') ||
+        norm.includes('mixed double') ||
+        norm.includes('mix double')
       );
     };
 
     return isTargetCategory(g) || isTargetCategory(t);
   };
 
-  const isPlayerFemale = (playerId?: string): boolean => {
+  const isPlayerFemale = (playerId?: string, groupName?: string): boolean => {
     if (!playerId) return false;
     const p = players.find(x => x.id === playerId);
-    return p?.gender?.toLowerCase() === 'female';
+    if (p?.gender?.toLowerCase() === 'female') {
+      return true;
+    }
+    const gLower = (groupName || '').toLowerCase();
+    const tLower = (tournament?.name || '').toLowerCase();
+
+    const matchesWomenOnly = (str: string) => {
+      return (str.includes('women') || str.includes('female')) && !str.includes('mixed') && !str.includes('mix ');
+    };
+
+    if (matchesWomenOnly(gLower) || matchesWomenOnly(tLower)) {
+      return true;
+    }
+    return false;
   };
 
   const safeConfirm = (msg: string): boolean => {
@@ -756,18 +768,64 @@ export default function PointsTable({
 
   const awardedFemaleBonuses = new Set<string>();
 
+  const resolvePlayerName = (id: string | undefined, name: string | undefined) => {
+    const cleanId = (id || '').trim();
+    const cleanName = (name || '').trim();
+    if (!cleanName || cleanName === 'undefined' || cleanName === 'null') {
+      if (cleanId && playerMap && playerMap[cleanId] && playerMap[cleanId] !== 'undefined' && playerMap[cleanId] !== 'null') {
+        return playerMap[cleanId].trim();
+      }
+      return '';
+    }
+    return cleanName;
+  };
+
+  const resolveTeamName = (
+    isDoubles: boolean,
+    idA: string | undefined,
+    nameA: string | undefined,
+    idB: string | undefined,
+    nameB: string | undefined,
+    singlesId: string | undefined,
+    singlesName: string | undefined
+  ) => {
+    if (isDoubles) {
+      const cleanA = resolvePlayerName(idA, nameA);
+      const cleanB = resolvePlayerName(idB, nameB);
+      if (cleanA && cleanB) return `${cleanA} & ${cleanB}`;
+      if (cleanA) return cleanA;
+      if (cleanB) return cleanB;
+      return 'Unknown Team';
+    } else {
+      const cleanSingles = resolvePlayerName(singlesId, singlesName);
+      return cleanSingles || 'Unknown Player';
+    }
+  };
+
   matches.forEach(match => {
       const fixture = fixtures.find(f => f.id === match.fixtureId);
       if (!fixture || !fixture.groupName) return;
 
       const groupName = fixture.groupName;
       const isDoublesMatch = !!(fixture.isDoubles || fixture.player1aId || fixture.player1bId || fixture.player2aId || fixture.player2bId);
-      const p1 = isDoublesMatch
-        ? (fixture.player1bName ? `${fixture.player1aName} & ${fixture.player1bName}` : fixture.player1aName)
-        : fixture.player1Name;
-      const p2 = isDoublesMatch
-        ? (fixture.player2bName ? `${fixture.player2aName} & ${fixture.player2bName}` : fixture.player2aName)
-        : fixture.player2Name;
+      const p1 = resolveTeamName(
+        isDoublesMatch,
+        fixture.player1aId,
+        fixture.player1aName,
+        fixture.player1bId,
+        fixture.player1bName,
+        fixture.player1Id,
+        fixture.player1Name
+      );
+      const p2 = resolveTeamName(
+        isDoublesMatch,
+        fixture.player2aId,
+        fixture.player2aName,
+        fixture.player2bId,
+        fixture.player2bName,
+        fixture.player2Id,
+        fixture.player2Name
+      );
       const s = match.scores;
 
       // Ignore matches that are designated as knockout match types for group standings
@@ -791,6 +849,119 @@ export default function PointsTable({
         };
       }
 
+      // Track female bonus points
+      const team1PlayerIds: string[] = [];
+      if (isDoublesMatch) {
+        if (fixture.player1aId) team1PlayerIds.push(fixture.player1aId);
+        if (fixture.player1bId) team1PlayerIds.push(fixture.player1bId);
+        if (team1PlayerIds.length === 0 && fixture.player1Id) team1PlayerIds.push(fixture.player1Id);
+      } else {
+        if (fixture.player1Id) team1PlayerIds.push(fixture.player1Id);
+      }
+
+      const team2PlayerIds: string[] = [];
+      if (isDoublesMatch) {
+        if (fixture.player2aId) team2PlayerIds.push(fixture.player2aId);
+        if (fixture.player2bId) team2PlayerIds.push(fixture.player2bId);
+        if (team2PlayerIds.length === 0 && fixture.player2Id) team2PlayerIds.push(fixture.player2Id);
+      } else {
+        if (fixture.player2Id) team2PlayerIds.push(fixture.player2Id);
+      }
+
+      let belongsToFamilyOrKids = false;
+      const allMatchPlayerIds = [...team1PlayerIds, ...team2PlayerIds];
+      for (const pId of allMatchPlayerIds) {
+        const pLoc = allRootsPlayers.find(item => item.id === pId);
+        if (pLoc) {
+          const rName = pLoc.rootName?.toLowerCase() || '';
+          const pName = pLoc.level1Name?.toLowerCase() || '';
+          const cName = pLoc.level2Name?.toLowerCase() || '';
+
+          if (
+            rName.includes('family') || rName.includes('kids') || rName.includes('kid') ||
+            pName.includes('family') || pName.includes('kids') || pName.includes('kid') ||
+            cName.includes('family') || cName.includes('kids') || cName.includes('kid')
+          ) {
+            belongsToFamilyOrKids = true;
+            break;
+          }
+        }
+      }
+
+      const isTournamentFamilyOrKids = !!(
+        tournament?.name?.toLowerCase().includes('family') ||
+        tournament?.name?.toLowerCase().includes('kids') ||
+        tournament?.name?.toLowerCase().includes('kid') ||
+        (tournament?.categories && Array.isArray(tournament.categories) && tournament.categories.some((cat: string) => 
+          cat.toLowerCase().includes('family') || cat.toLowerCase().includes('kids') || cat.toLowerCase().includes('kid')
+        ))
+      );
+
+      const isFamilyCategory = 
+        fixture.groupName?.toLowerCase().includes('family') || 
+        fixture.groupName?.toLowerCase().includes('kids') || 
+        belongsToFamilyOrKids ||
+        isTournamentFamilyOrKids;
+
+      const isSpecial = isSpecialScoringCategory(fixture.groupName);
+
+      if (isSpecial && !isFamilyCategory) {
+        const gLower = (fixture.groupName || '').toLowerCase();
+        const tLower = (tournament?.name || '').toLowerCase();
+        const isMixed = gLower.includes('mixed') || gLower.includes('mix ') || gLower.includes('mix_') ||
+                        tLower.includes('mixed') || tLower.includes('mix ');
+
+        if (isMixed) {
+          // Team 1
+          let femalePlayerId1 = team1PlayerIds.find(pId => {
+            const p = players.find(x => x.id === pId);
+            return p?.gender?.toLowerCase() === 'female';
+          });
+          if (!femalePlayerId1 && team1PlayerIds.length > 0) {
+            femalePlayerId1 = team1PlayerIds[0];
+          }
+          if (femalePlayerId1) {
+            if (!awardedFemaleBonuses.has(femalePlayerId1)) {
+              awardedFemaleBonuses.add(femalePlayerId1);
+              groupedStats[groupName][p1].femaleBonusPoints = (groupedStats[groupName][p1].femaleBonusPoints || 0) + 5;
+            }
+          }
+
+          // Team 2
+          let femalePlayerId2 = team2PlayerIds.find(pId => {
+            const p = players.find(x => x.id === pId);
+            return p?.gender?.toLowerCase() === 'female';
+          });
+          if (!femalePlayerId2 && team2PlayerIds.length > 0) {
+            femalePlayerId2 = team2PlayerIds[0];
+          }
+          if (femalePlayerId2) {
+            if (!awardedFemaleBonuses.has(femalePlayerId2)) {
+              awardedFemaleBonuses.add(femalePlayerId2);
+              groupedStats[groupName][p2].femaleBonusPoints = (groupedStats[groupName][p2].femaleBonusPoints || 0) + 5;
+            }
+          }
+        } else {
+          // Standard women category where all female players get the bonus
+          team1PlayerIds.forEach(pId => {
+            if (isPlayerFemale(pId, fixture.groupName)) {
+              if (!awardedFemaleBonuses.has(pId)) {
+                awardedFemaleBonuses.add(pId);
+                groupedStats[groupName][p1].femaleBonusPoints = (groupedStats[groupName][p1].femaleBonusPoints || 0) + 5;
+              }
+            }
+          });
+          team2PlayerIds.forEach(pId => {
+            if (isPlayerFemale(pId, fixture.groupName)) {
+              if (!awardedFemaleBonuses.has(pId)) {
+                awardedFemaleBonuses.add(pId);
+                groupedStats[groupName][p2].femaleBonusPoints = (groupedStats[groupName][p2].femaleBonusPoints || 0) + 5;
+              }
+            }
+          });
+        }
+      }
+
       // Update P1
       if (match.winner === 'player1') groupedStats[groupName][p1].wins++;
       else if (match.winner === 'player2') groupedStats[groupName][p1].losses++;
@@ -812,7 +983,7 @@ export default function PointsTable({
 
   // Calculate sorted rankings for each group
   const isRoundRobinA = tournament?.tournamentType?.toLowerCase().includes('round robin a') || tournament?.tournamentType?.toLowerCase().includes('robin a');
-  const winPointsValue = tournament?.winPoints !== undefined ? Number(tournament.winPoints) : 5;
+  const winPointsValue = tournament?.winPoints !== undefined ? Number(tournament.winPoints) : 2;
   const lossPointsValue = tournament?.lossPoints !== undefined ? Number(tournament.lossPoints) : 0;
 
   const groupRankings: Record<string, StandingPlayer[]> = {};
@@ -856,7 +1027,7 @@ export default function PointsTable({
       if (isFamilyGroup) {
         matchPoints = 0;
       } else {
-        matchPoints = (stats.wins * winPointsValue) + (stats.losses * lossPointsValue);
+        matchPoints = (stats.wins * winPointsValue) + (stats.losses * lossPointsValue) + (stats.femaleBonusPoints || 0);
       }
 
       const gameDiff = stats.gamesWon - stats.gamesLost;
@@ -874,7 +1045,8 @@ export default function PointsTable({
         gameDiff,
         pointsScored: stats.pointsScored,
         pointsAgainst: stats.pointsAgainst,
-        pointDiff
+        pointDiff,
+        femaleBonusPoints: stats.femaleBonusPoints || 0
       };
     }).sort((a, b) => {
       // If Round Robin A, sort by Wins first
@@ -2352,7 +2524,14 @@ export default function PointsTable({
 
                                {/* Total Standing Points */}
                               <td className="p-3 text-center font-black text-sm text-indigo-600 whitespace-nowrap">
-                                {p.matchPoints}
+                                <div className="flex flex-col items-center">
+                                  <span>{p.matchPoints}</span>
+                                  {p.femaleBonusPoints !== undefined && p.femaleBonusPoints > 0 && (
+                                    <span className="text-[8px] font-black text-amber-600 bg-amber-50 border border-amber-200 px-1 py-0.5 rounded mt-0.5" title="Includes +5 female/special category bonus points">
+                                      +{p.femaleBonusPoints} BONUS
+                                    </span>
+                                  )}
+                                </div>
                               </td>
 
                               {/* Parent Team Wins */}
