@@ -2415,42 +2415,43 @@ export default function PointsTable({
                 const wB = getGroupOrderWeight(b[0]);
                 if (wA !== wB) return wA - wB;
                 return a[0].localeCompare(b[0]);
-              }).map(([groupName, sortedPlayers]) => (
-                <div key={groupName} className="bg-white rounded-3xl border border-slate-100 shadow-sm overflow-hidden p-6 space-y-4">
-                  <div className="flex items-center justify-between">
-                    <h3 className="font-black text-base text-indigo-700 bg-indigo-50 border border-indigo-100 px-4 py-1.5 rounded-full inline-block">
-                      {groupName} Standings
-                    </h3>
-                    <span className="text-[10px] font-black tracking-widest text-emerald-600 uppercase bg-emerald-50 border border-emerald-100 px-3 py-1 rounded-full flex items-center gap-1">
-                      <Sparkles className="w-3.5 h-3.5" /> Top 2 Promoted
-                    </span>
-                  </div>
+              }).map(([groupName, sortedPlayers]) => {
+                const qualifiersCount = (tournament?.groupQualifiers !== undefined && tournament?.groupQualifiers !== null) ? Number(tournament.groupQualifiers) : 2;
+                return (
+                  <div key={groupName} className="bg-white rounded-3xl border border-slate-100 shadow-sm overflow-hidden p-6 space-y-4">
+                    <div className="flex items-center justify-between">
+                      <h3 className="font-black text-base text-indigo-700 bg-indigo-50 border border-indigo-100 px-4 py-1.5 rounded-full inline-block">
+                        {groupName} Standings
+                      </h3>
+                      <span className="text-[10px] font-black tracking-widest text-emerald-600 uppercase bg-emerald-50 border border-emerald-100 px-3 py-1 rounded-full flex items-center gap-1">
+                        <Sparkles className="w-3.5 h-3.5" /> Top {qualifiersCount} Promoted
+                      </span>
+                    </div>
 
-                  <div className="overflow-x-auto rounded-2xl border border-slate-150">
-                    <table className="min-w-[1000px] w-full border-collapse text-xs text-left">
-                      <thead>
-                        <tr className="border-b border-slate-200 bg-slate-50/80 text-slate-500 font-extrabold uppercase">
-                          <th className="p-3 text-center w-12 whitespace-nowrap">Rank</th>
-                          <th className="p-3 whitespace-nowrap">Player / Team</th>
-                          <th className="p-3 text-center font-bold whitespace-nowrap">Played</th>
-                          <th className="p-3 text-center text-emerald-600 font-bold whitespace-nowrap">W</th>
-                          <th className="p-3 text-center text-rose-600 font-bold whitespace-nowrap">L</th>
-                          <th className="p-3 text-center text-indigo-600 font-extrabold whitespace-nowrap">Points</th>
-                          <th className="p-3 text-center text-indigo-500 font-bold whitespace-nowrap">Parent Team Wins</th>
-                          <th className="p-3 text-center text-amber-600 font-bold whitespace-nowrap">Root Wins</th>
-                          <th className="p-3 text-center font-semibold whitespace-nowrap">Sets Won</th>
-                          <th className="p-3 text-center font-semibold whitespace-nowrap">Sets Lost</th>
-                          <th className="p-3 text-center whitespace-nowrap">Set Diff</th>
-                          <th className="p-3 text-center whitespace-nowrap">Pts Scored</th>
-                          <th className="p-3 text-center whitespace-nowrap">Pts Against</th>
-                          <th className="p-3 text-center whitespace-nowrap">Pt Diff</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-100 font-medium">
-                        {sortedPlayers.map((p, idx) => {
-                          const qualifiersCount = (tournament?.groupQualifiers !== undefined && tournament?.groupQualifiers !== null) ? Number(tournament.groupQualifiers) : 2;
-                          const isPromoted = idx < qualifiersCount; // Dynamic qualify limit!
-                          return (
+                    <div className="overflow-x-auto rounded-2xl border border-slate-150">
+                      <table className="min-w-[1000px] w-full border-collapse text-xs text-left">
+                        <thead>
+                          <tr className="border-b border-slate-200 bg-slate-50/80 text-slate-500 font-extrabold uppercase">
+                            <th className="p-3 text-center w-12 whitespace-nowrap">Rank</th>
+                            <th className="p-3 whitespace-nowrap">Player / Team</th>
+                            <th className="p-3 text-center font-bold whitespace-nowrap">Played</th>
+                            <th className="p-3 text-center text-emerald-600 font-bold whitespace-nowrap">W</th>
+                            <th className="p-3 text-center text-rose-600 font-bold whitespace-nowrap">L</th>
+                            <th className="p-3 text-center text-indigo-600 font-extrabold whitespace-nowrap">Points</th>
+                            <th className="p-3 text-center text-indigo-500 font-bold whitespace-nowrap">Parent Team Wins</th>
+                            <th className="p-3 text-center text-amber-600 font-bold whitespace-nowrap">Root Wins</th>
+                            <th className="p-3 text-center font-semibold whitespace-nowrap">Sets Won</th>
+                            <th className="p-3 text-center font-semibold whitespace-nowrap">Sets Lost</th>
+                            <th className="p-3 text-center whitespace-nowrap">Set Diff</th>
+                            <th className="p-3 text-center whitespace-nowrap">Pts Scored</th>
+                            <th className="p-3 text-center whitespace-nowrap">Pts Against</th>
+                            <th className="p-3 text-center whitespace-nowrap">Pt Diff</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100 font-medium">
+                          {sortedPlayers.map((p, idx) => {
+                            const isPromoted = idx < qualifiersCount; // Dynamic qualify limit!
+                            return (
                             <tr 
                               key={p.playerName} 
                               className={`hover:bg-slate-50/50 transition ${
@@ -2596,7 +2597,8 @@ export default function PointsTable({
                     </table>
                   </div>
                 </div>
-              ))
+              );
+            })
             )}
           </motion.div>
         )}
