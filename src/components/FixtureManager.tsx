@@ -70,6 +70,36 @@ export default function FixtureManager({
   const [matches, setMatches] = useState<any[]>([]);
   const [tournamentInfo, setTournamentInfo] = useState<any | null>(null);
 
+  const getMatchFormat = (f: any) => {
+    const sportName = (tournamentInfo?.sport || '').toLowerCase().trim();
+    const isTT = sportName === 'table_tennis' || sportName === 'table tennis' || sportName === 'tt';
+    const isPB = sportName === 'pickleball' || sportName === 'pickle';
+    const mType = f?.matchType || 'league';
+    
+    if (isPB) {
+      if (mType === 'league') {
+        return { maxSets: 1, winSetsNeeded: 1, pointsTarget: 15 };
+      } else {
+        return { maxSets: 3, winSetsNeeded: 2, pointsTarget: 11 };
+      }
+    } else if (isTT) {
+      return { maxSets: 5, winSetsNeeded: 3, pointsTarget: 11 };
+    } else {
+      return {
+        maxSets: 3,
+        winSetsNeeded: 2,
+        pointsTarget: Number(f?.pointsTarget) || (mType === 'league' ? 15 : 21)
+      };
+    }
+  };
+
+  useEffect(() => {
+    if (!editingFixture && tournamentInfo) {
+      const format = getMatchFormat({ matchType });
+      setPointsTarget(String(format.pointsTarget));
+    }
+  }, [matchType, tournamentInfo?.sport, editingFixture]);
+
   // Score Entry Modal States
   const [scoringFixture, setScoringFixture] = useState<any | null>(null);
   const [scP1g1, setScP1g1] = useState('0');
@@ -693,7 +723,7 @@ export default function FixtureManager({
     setScoringStatus(fixture.status || 'completed');
     setIsWalkover(!!fixture.isWalkover);
     setWalkoverWinner(fixture.walkoverWinner || 'player1');
-    setScoringPointsTarget(String(fixture.pointsTarget || (tournamentInfo?.sport === 'table_tennis' ? '11' : '15')));
+    setScoringPointsTarget(String(fixture.pointsTarget || getMatchFormat(fixture).pointsTarget));
   };
 
   const handleSaveScores = async () => {
@@ -701,8 +731,9 @@ export default function FixtureManager({
     try {
       setIsGenerating(true);
       const fixtureId = scoringFixture.id;
+      const format = getMatchFormat(scoringFixture);
       const isTableTennis = tournamentInfo?.sport === 'table_tennis';
-      const target = Number(scoringPointsTarget) || Number(scoringFixture.pointsTarget) || (isTableTennis ? 11 : (scoringFixture.matchType === 'league' ? 15 : 21));
+      const target = Number(scoringPointsTarget) || Number(scoringFixture.pointsTarget) || format.pointsTarget;
 
       let s = {
         p1g1: Number(scP1g1) || 0,
@@ -717,8 +748,8 @@ export default function FixtureManager({
         p2g5: Number(scP2g5) || 0,
       };
 
-      const maxSets = isTableTennis ? 5 : 3;
-      const winSetsNeeded = isTableTennis ? 3 : 2;
+      const maxSets = format.maxSets;
+      const winSetsNeeded = format.winSetsNeeded;
 
       if (isWalkover) {
         s = { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0, p1g4: 0, p2g4: 0, p1g5: 0, p2g5: 0 };

@@ -68,9 +68,34 @@ export default function MatchScoreManager({
   const isStructureMaster = tournamentId !== '_master_' && (roots.length === 0 || roots.some(r => r.isMasterFallback));
   const structureTournamentId = isStructureMaster ? '_master_' : tournamentId;
 
-  // Set-by-set & Court interactive state
+  // Match format calculator helper (league vs knockout & sport-specific logic)
+  const getMatchFormat = (f: any) => {
+    const sportName = (tournament?.sport || '').toLowerCase().trim();
+    const isTT = sportName === 'table_tennis' || sportName === 'table tennis' || sportName === 'tt';
+    const isPB = sportName === 'pickleball' || sportName === 'pickle';
+    const mType = f?.matchType || 'league';
+    
+    if (isPB) {
+      if (mType === 'league') {
+        return { maxSets: 1, winSetsNeeded: 1, pointsTarget: 15 };
+      } else {
+        return { maxSets: 3, winSetsNeeded: 2, pointsTarget: 11 };
+      }
+    } else if (isTT) {
+      return { maxSets: 5, winSetsNeeded: 3, pointsTarget: 11 };
+    } else {
+      return {
+        maxSets: 3,
+        winSetsNeeded: 2,
+        pointsTarget: Number(f?.pointsTarget) || (mType === 'league' ? 15 : 21)
+      };
+    }
+  };
+
+  const activeFixture = useMemo(() => fixtures.find(f => f.id === activeFixtureId), [fixtures, activeFixtureId]);
+  const activeFormat = useMemo(() => getMatchFormat(activeFixture), [activeFixture, tournament?.sport]);
   const isTableTennis = tournament?.sport === 'table_tennis';
-  const maxSets = isTableTennis ? 5 : 3;
+  const maxSets = activeFormat.maxSets;
   const setsArray = Array.from({ length: maxSets }, (_, i) => i + 1);
 
   const [currentSetIndex, setCurrentSetIndex] = useState<number>(1);
@@ -302,23 +327,25 @@ export default function MatchScoreManager({
 
       // Auto-detect recommended active set
       if (fixtureDoc) {
-        const target = Number(fixtureDoc.pointsTarget) || (isTableTennis ? 11 : (fixtureDoc.matchType === 'league' ? 15 : 21));
+        const format = getMatchFormat(fixtureDoc);
+        const target = format.pointsTarget;
+        const currentMaxSets = format.maxSets;
         let recommendedSet = 1;
-        for (let num = 1; num <= maxSets; num++) {
+        for (let num = 1; num <= currentMaxSets; num++) {
           const p1 = s[`p1g${num}`] || 0;
           const p2 = s[`p2g${num}`] || 0;
           if (!isSetFinished(p1, p2, target)) {
             recommendedSet = num;
             break;
           }
-          if (num === maxSets) {
-            recommendedSet = maxSets;
+          if (num === currentMaxSets) {
+            recommendedSet = currentMaxSets;
           }
         }
         setCurrentSetIndex(recommendedSet);
       }
     }
-  }, [activeFixtureId, matches, fixtures, isTableTennis, maxSets]);
+  }, [activeFixtureId, matches, fixtures, tournament?.sport, maxSets]);
 
   // Helper to adjust team points
   const adjustTeamPoints = async (winnerPlayerId: string, delta: number, fixture?: any) => {
@@ -377,7 +404,8 @@ export default function MatchScoreManager({
       const matchFields = field.match(/^p(1|2)g([1-5])$/);
       if (matchFields) {
         const setIndex = Number(matchFields[2]);
-        const target = Number(fixture.pointsTarget) || (isTableTennis ? 11 : (fixture.matchType === 'league' ? 15 : 21));
+        const format = getMatchFormat(fixture);
+        const target = format.pointsTarget;
         
         const p1Old = currentScores[`p1g${setIndex}`] || 0;
         const p2Old = currentScores[`p2g${setIndex}`] || 0;
@@ -398,11 +426,9 @@ export default function MatchScoreManager({
           // Calculate overall sets won to check if match is completed
           let p1Sets = 0;
           let p2Sets = 0;
-          const isTableTennis = tournament?.sport === 'table_tennis';
-          const maxSets = isTableTennis ? 5 : 3;
-          const winSetsNeeded = isTableTennis ? 3 : 2;
+          const { maxSets: currentMaxSets, winSetsNeeded } = format;
 
-          for (let i = 1; i <= maxSets; i++) {
+          for (let i = 1; i <= currentMaxSets; i++) {
             const p1S = newScores[`p1g${i}`] || 0;
             const p2S = newScores[`p2g${i}`] || 0;
             if (isSetFinished(p1S, p2S, target)) {
@@ -512,15 +538,15 @@ export default function MatchScoreManager({
     const s = scores[fixtureId] || { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0, p1g4: 0, p2g4: 0, p1g5: 0, p2g5: 0 };
 
     setSaving(true);
-    const maxPoints = Number(fixture.pointsTarget) || (isTableTennis ? 11 : (fixture.matchType === 'league' ? 15 : 21));
+    const format = getMatchFormat(fixture);
+    const maxPoints = format.pointsTarget;
     
     try {
       // Calculate won games per player
-      const isTableTennis = tournament?.sport === 'table_tennis';
-      const maxSets = isTableTennis ? 5 : 3;
+      const { maxSets: currentMaxSets, winSetsNeeded } = format;
       let p1Games = 0;
       let p2Games = 0;
-      for (let i = 1; i <= maxSets; i++) {
+      for (let i = 1; i <= currentMaxSets; i++) {
         const p1S = s[`p1g${i}`] || 0;
         const p2S = s[`p2g${i}`] || 0;
         if (p1S > p2S) p1Games++;
@@ -606,15 +632,15 @@ export default function MatchScoreManager({
     }
 
     setSaving(true);
-    const isTableTennis = tournament?.sport === 'table_tennis';
-    const maxPoints = Number(fixture.pointsTarget) || (isTableTennis ? 11 : (fixture.matchType === 'league' ? 15 : 21));
-    
-    const winSetsNeeded = isTableTennis ? 3 : 2;
+    const format = getMatchFormat(fixture);
+    const maxPoints = format.pointsTarget;
+    const { winSetsNeeded } = format;
     
     // Set victory for the winner
-    const s = winnerKey === 'player1'
-      ? { p1g1: maxPoints, p2g1: 0, p1g2: maxPoints, p2g2: 0, p1g3: isTableTennis ? maxPoints : 0, p2g3: 0, p1g4: 0, p2g4: 0, p1g5: 0, p2g5: 0 }
-      : { p1g1: 0, p2g1: maxPoints, p1g2: 0, p2g2: maxPoints, p1g3: 0, p2g3: isTableTennis ? maxPoints : 0, p1g4: 0, p2g4: 0, p1g5: 0, p2g5: 0 };
+    const s: any = { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0, p1g4: 0, p2g4: 0, p1g5: 0, p2g5: 0 };
+    for (let i = 1; i <= winSetsNeeded; i++) {
+      s[`${winnerKey}g${i}`] = maxPoints;
+    }
 
     const p1Games = winnerKey === 'player1' ? winSetsNeeded : 0;
     const p2Games = winnerKey === 'player2' ? winSetsNeeded : 0;
@@ -685,7 +711,8 @@ export default function MatchScoreManager({
   // Check if a player has game point or match point
   const getScoringBadge = (fixture: any, setIndex: number, playerKey: 'player1' | 'player2') => {
     if (!fixture) return null;
-    const target = Number(fixture.pointsTarget) || (isTableTennis ? 11 : (fixture.matchType === 'league' ? 15 : 21));
+    const format = getMatchFormat(fixture);
+    const target = format.pointsTarget;
     const s = scores[fixture.id] || { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0, p1g4: 0, p2g4: 0, p1g5: 0, p2g5: 0 };
     
     const p1Score = s[`p1g${setIndex}`] || 0;
@@ -717,12 +744,12 @@ export default function MatchScoreManager({
 
     if (isGamePoint) {
       // Determine if they won another set
-      const isTableTennis = tournament?.sport === 'table_tennis';
-      const maxSets = isTableTennis ? 5 : 3;
-      const winSetsNeeded = isTableTennis ? 3 : 2;
+      const format = getMatchFormat(fixture);
+      const target = format.pointsTarget;
+      const { maxSets: currentMaxSets, winSetsNeeded } = format;
 
       let setsWonAlready = 0;
-      for (let i = 1; i <= maxSets; i++) {
+      for (let i = 1; i <= currentMaxSets; i++) {
         if (i === setIndex) continue;
         const p1Set = s[`p1g${i}`] || 0;
         const p2Set = s[`p2g${i}`] || 0;
@@ -740,8 +767,6 @@ export default function MatchScoreManager({
 
     return null;
   };
-
-  const activeFixture = fixtures.find(f => f.id === activeFixtureId);
 
   // Classify and filter fixtures
   const counts = {
@@ -1291,9 +1316,9 @@ export default function MatchScoreManager({
                               {[1, 2, 3, 4, 5].map((setNum) => {
                                 const p1 = currentScores[`p1g${setNum}`] || 0;
                                 const p2 = currentScores[`p2g${setNum}`] || 0;
-                                const isTableTennis = tournament?.sport === 'table_tennis';
-                                const maxSets = isTableTennis ? 5 : 3;
-                                if (setNum > maxSets) return null;
+                                const fixtureFormat = getMatchFormat(f);
+                                const maxSetsLimit = fixtureFormat.maxSets;
+                                if (setNum > maxSetsLimit) return null;
                                 if (setNum > 2 && p1 === 0 && p2 === 0) return null;
                                 return (
                                   <span key={setNum} className={`w-5 h-5 rounded flex items-center justify-center font-mono text-[10px] font-black ${p1 > p2 ? 'bg-indigo-100 text-indigo-700 border border-indigo-200/50' : 'bg-slate-50 text-slate-400 border border-slate-100'}`}>{p1}</span>
@@ -1376,9 +1401,9 @@ export default function MatchScoreManager({
                               {[1, 2, 3, 4, 5].map((setNum) => {
                                 const p1 = currentScores[`p1g${setNum}`] || 0;
                                 const p2 = currentScores[`p2g${setNum}`] || 0;
-                                const isTableTennis = tournament?.sport === 'table_tennis';
-                                const maxSets = isTableTennis ? 5 : 3;
-                                if (setNum > maxSets) return null;
+                                const fixtureFormat = getMatchFormat(f);
+                                const maxSetsLimit = fixtureFormat.maxSets;
+                                if (setNum > maxSetsLimit) return null;
                                 if (setNum > 2 && p1 === 0 && p2 === 0) return null;
                                 return (
                                   <span key={setNum} className={`w-5 h-5 rounded flex items-center justify-center font-mono text-[10px] font-black ${p2 > p1 ? 'bg-indigo-100 text-indigo-700 border border-indigo-200/50' : 'bg-slate-50 text-slate-400 border border-slate-100'}`}>{p2}</span>
@@ -1547,7 +1572,7 @@ export default function MatchScoreManager({
               <div className="text-left sm:text-right">
                 <p className="text-xs font-mono text-slate-400 font-semibold uppercase">MATCH ID: {activeFixture?.matchId?.toUpperCase()}</p>
                 <p className="text-xs font-bold text-slate-500 mt-0.5">
-                  {activeFixture?.matchType || 'league'} mode • Best of {isTableTennis ? 5 : 3} Sets ({activeFixture?.pointsTarget || (isTableTennis ? 11 : (activeFixture?.matchType === 'league' ? 15 : 21))} pts)
+                  {activeFixture?.matchType || 'league'} mode • {maxSets === 1 ? '1 Set Only' : `Best of ${maxSets} Sets`} ({activeFormat.pointsTarget} pts)
                 </p>
               </div>
             </div>
@@ -1609,13 +1634,13 @@ export default function MatchScoreManager({
           {/* Interactive Set selector tabs */}
           <div className="space-y-2">
             <label className="text-[10px] font-black uppercase text-slate-400 tracking-wider block">Set Score Selector</label>
-            <div className={`grid ${isTableTennis ? 'grid-cols-5' : 'grid-cols-3'} gap-2 bg-slate-200/60 p-1 rounded-2xl border border-slate-200`}>
+            <div className={`grid ${maxSets === 1 ? 'grid-cols-1' : maxSets === 5 ? 'grid-cols-5' : 'grid-cols-3'} gap-2 bg-slate-200/60 p-1 rounded-2xl border border-slate-200`}>
               {setsArray.map((setNum) => {
                 const p1Field = `p1g${setNum}`;
                 const p2Field = `p2g${setNum}`;
                 const p1Score = scores[activeFixture.id]?.[p1Field] || 0;
                 const p2Score = scores[activeFixture.id]?.[p2Field] || 0;
-                const target = Number(activeFixture.pointsTarget) || (isTableTennis ? 11 : (activeFixture.matchType === 'league' ? 15 : 21));
+                const target = activeFormat.pointsTarget;
                 const finished = isSetFinished(p1Score, p2Score, target);
                 const isActive = currentSetIndex === setNum;
 
@@ -1652,7 +1677,7 @@ export default function MatchScoreManager({
                 Scoring Set {currentSetIndex}
               </span>
               <span>
-                First to {activeFixture?.pointsTarget || (isTableTennis ? 11 : (activeFixture?.matchType === 'league' ? 15 : 21))} points (Win by 2)
+                First to {activeFormat.pointsTarget} points (Win by 2)
               </span>
             </div>
 
@@ -2013,7 +2038,7 @@ export default function MatchScoreManager({
             {completedSetPopup.isMatchOver ? (
               <div className="space-y-3">
                 <div className="bg-emerald-50 border border-emerald-200 text-emerald-800 p-3 rounded-xl text-xs font-bold">
-                  🎉 Match completed! <strong>{completedSetPopup.matchWinnerName}</strong> wins the entire match (Best of {isTableTennis ? 5 : 3})!
+                  🎉 Match completed! <strong>{completedSetPopup.matchWinnerName}</strong> wins the entire match ({maxSets === 1 ? '1 Set Only' : `Best of ${maxSets}`} Sets)!
                 </div>
                 
                 <button

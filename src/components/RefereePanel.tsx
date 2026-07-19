@@ -44,6 +44,29 @@ export default function RefereePanel({ tournamentId, userRole = 'user' }: Refere
   const [loading, setLoading] = useState(true);
   const [sport, setSport] = useState<string>('');
 
+  const getMatchFormat = (f: any) => {
+    const sportName = (sport || '').toLowerCase().trim();
+    const isTT = sportName === 'table_tennis' || sportName === 'table tennis' || sportName === 'tt';
+    const isPB = sportName === 'pickleball' || sportName === 'pickle';
+    const mType = f?.matchType || 'league';
+    
+    if (isPB) {
+      if (mType === 'league') {
+        return { maxSets: 1, winSetsNeeded: 1, pointsTarget: 15 };
+      } else {
+        return { maxSets: 3, winSetsNeeded: 2, pointsTarget: 11 };
+      }
+    } else if (isTT) {
+      return { maxSets: 5, winSetsNeeded: 3, pointsTarget: 11 };
+    } else {
+      return {
+        maxSets: 3,
+        winSetsNeeded: 2,
+        pointsTarget: Number(f?.pointsTarget) || (mType === 'league' ? 15 : 21)
+      };
+    }
+  };
+
   // Search & Filter State
   const [search, setSearch] = useState('');
   const [filterStatus, setFilterStatus] = useState<'all' | 'live' | 'upcoming' | 'completed'>('all');
@@ -125,34 +148,35 @@ export default function RefereePanel({ tournamentId, userRole = 'user' }: Refere
   // Sync point targets and current set index when opening a match
   useEffect(() => {
     if (activeFixture) {
-      setPointsTarget(Number(activeFixture.pointsTarget) || (activeFixture.matchType === 'league' ? 15 : 21));
+      const format = getMatchFormat(activeFixture);
+      setPointsTarget(format.pointsTarget);
       setLastPromptedSet(0);
       setCompletedSetPopup(null);
       
       // Auto detect active set index
-      const isTableTennis = sport === 'table_tennis';
-      const maxSets = isTableTennis ? 5 : 3;
+      const maxSets = format.maxSets;
       const s = activeFixture.scores || { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0, p1g4: 0, p2g4: 0, p1g5: 0, p2g5: 0 };
-      const target = Number(activeFixture.pointsTarget) || (activeFixture.matchType === 'league' ? 15 : 21);
+      const target = format.pointsTarget;
       
       let detectedIndex = 1;
-      for (let i = 1; i < maxSets; i++) {
+      for (let i = 1; i <= maxSets; i++) {
         if (isSetFinished(s[`p1g${i}`], s[`p2g${i}`], target)) {
-          detectedIndex = i + 1;
+          detectedIndex = i < maxSets ? i + 1 : maxSets;
         } else {
+          detectedIndex = i;
           break;
         }
       }
       setCurrentSetIndex(detectedIndex);
     }
-  }, [activeFixtureId]);
+  }, [activeFixtureId, sport]);
 
   // Check if current set has finished to prompt starting the next set
   useEffect(() => {
     if (!activeFixture) return;
-    const isTableTennis = sport === 'table_tennis';
-    const maxSets = isTableTennis ? 5 : 3;
-    const winSetsNeeded = isTableTennis ? 3 : 2;
+    const format = getMatchFormat(activeFixture);
+    const maxSets = format.maxSets;
+    const winSetsNeeded = format.winSetsNeeded;
     const s = activeFixture.scores || { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0, p1g4: 0, p2g4: 0, p1g5: 0, p2g5: 0 };
     const p1 = s[`p1g${currentSetIndex}`] || 0;
     const p2 = s[`p2g${currentSetIndex}`] || 0;
@@ -390,9 +414,9 @@ export default function RefereePanel({ tournamentId, userRole = 'user' }: Refere
       alert("Assigning a court is mandatory before you can enter scores.");
       return;
     }
-    const isTableTennis = sport === 'table_tennis';
-    const maxSets = isTableTennis ? 5 : 3;
-    const winSetsNeeded = isTableTennis ? 3 : 2;
+    const format = getMatchFormat(activeFixture);
+    const maxSets = format.maxSets;
+    const winSetsNeeded = format.winSetsNeeded;
     const s = activeFixture.scores || { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0, p1g4: 0, p2g4: 0, p1g5: 0, p2g5: 0 };
     
     // Validate if enough sets are finished to determine a winner
@@ -495,11 +519,12 @@ export default function RefereePanel({ tournamentId, userRole = 'user' }: Refere
 
     setSaving(true);
     const target = pointsTarget;
-    const isTableTennis = sport === 'table_tennis';
-    const winSetsNeeded = isTableTennis ? 3 : 2;
-    const s = winnerKey === 'player1'
-      ? { p1g1: target, p2g1: 0, p1g2: target, p2g2: 0, p1g3: isTableTennis ? target : 0, p2g3: 0, p1g4: 0, p2g4: 0, p1g5: 0, p2g5: 0 }
-      : { p1g1: 0, p2g1: target, p1g2: 0, p2g2: target, p1g3: 0, p2g3: isTableTennis ? target : 0, p1g4: 0, p2g4: 0, p1g5: 0, p2g5: 0 };
+    const format = getMatchFormat(activeFixture);
+    const winSetsNeeded = format.winSetsNeeded;
+    const s: any = { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0, p1g4: 0, p2g4: 0, p1g5: 0, p2g5: 0 };
+    for (let i = 1; i <= winSetsNeeded; i++) {
+      s[`${winnerKey}g${i}`] = target;
+    }
 
     const p1Games = winnerKey === 'player1' ? winSetsNeeded : 0;
     const p2Games = winnerKey === 'player2' ? winSetsNeeded : 0;
@@ -791,8 +816,8 @@ export default function RefereePanel({ tournamentId, userRole = 'user' }: Refere
                           ) : (
                             <div className="flex items-center gap-1.5 text-xs font-mono font-bold text-slate-500">
                               {[1, 2, 3, 4, 5].map((setNum, idx) => {
-                                const isTableTennis = sport === 'table_tennis';
-                                const maxSets = isTableTennis ? 5 : 3;
+                                const format = getMatchFormat(fixture);
+                                const maxSets = format.maxSets;
                                 if (setNum > maxSets) return null;
                                 
                                 const p1 = s[`p1g${setNum}`] || 0;
@@ -828,8 +853,8 @@ export default function RefereePanel({ tournamentId, userRole = 'user' }: Refere
                           ) : (
                             <div className="flex items-center gap-1.5 text-xs font-mono font-bold text-slate-500">
                               {[1, 2, 3, 4, 5].map((setNum, idx) => {
-                                const isTableTennis = sport === 'table_tennis';
-                                const maxSets = isTableTennis ? 5 : 3;
+                                const format = getMatchFormat(fixture);
+                                const maxSets = format.maxSets;
                                 if (setNum > maxSets) return null;
                                 
                                 const p1 = s[`p1g${setNum}`] || 0;
@@ -939,7 +964,7 @@ export default function RefereePanel({ tournamentId, userRole = 'user' }: Refere
                 {/* Active Set indicator and status */}
                 <div className="flex justify-between items-center mb-4">
                   <span className="text-xs font-extrabold text-slate-400 tracking-wider uppercase">
-                    {activeFixture?.groupName || "Tournament Pool"} • Best of {sport === 'table_tennis' ? 5 : 3} Sets
+                    {activeFixture?.groupName || "Tournament Pool"} • {getMatchFormat(activeFixture).maxSets === 1 ? '1 Set Only' : `Best of ${getMatchFormat(activeFixture).maxSets} Sets`}
                   </span>
                   {getStatusBadge(activeFixture?.status || 'pending')}
                 </div>
@@ -1141,8 +1166,8 @@ export default function RefereePanel({ tournamentId, userRole = 'user' }: Refere
                 </h4>
                 <div className="overflow-x-auto">
                   {(() => {
-                    const isTableTennis = sport === 'table_tennis';
-                    const maxSets = isTableTennis ? 5 : 3;
+                    const format = getMatchFormat(activeFixture);
+                    const maxSets = format.maxSets;
                     const setNumbers = Array.from({ length: maxSets }, (_, i) => i + 1);
                     return (
                       <table className="w-full text-left text-xs border-collapse">

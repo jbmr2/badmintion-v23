@@ -1364,7 +1364,7 @@ export default function PointsTable({
           player2Name: p2.playerName,
           groupName: 'Pre-Quarters',
           matchType: 'pre_quarter',
-          pointsTarget: '15',
+          pointsTarget: tournament?.sport === 'pickleball' ? '11' : (tournament?.sport === 'table_tennis' ? '11' : '15'),
           status: 'pending',
           scores: { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0 },
           matchId: generateShortId()
@@ -1414,7 +1414,7 @@ export default function PointsTable({
               player2Name: winners[i + 1]?.name,
               groupName: 'Quarter Finals',
               matchType: 'quarter',
-              pointsTarget: '15',
+              pointsTarget: tournament?.sport === 'pickleball' ? '11' : (tournament?.sport === 'table_tennis' ? '11' : '15'),
               status: 'pending',
               scores: { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0 },
               matchId: generateShortId()
@@ -1482,7 +1482,7 @@ export default function PointsTable({
           player2Name: p2.playerName,
           groupName: 'Quarter Finals',
           matchType: 'quarter',
-          pointsTarget: '21',
+          pointsTarget: tournament?.sport === 'pickleball' ? '11' : (tournament?.sport === 'table_tennis' ? '11' : '21'),
           status: 'pending',
           scores: { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0 },
           matchId: generateShortId()
@@ -1531,7 +1531,7 @@ export default function PointsTable({
               player2Name: winners[i + 1]?.name,
               groupName: 'Semi Finals',
               matchType: 'semi',
-              pointsTarget: '21',
+              pointsTarget: tournament?.sport === 'pickleball' ? '11' : (tournament?.sport === 'table_tennis' ? '11' : '21'),
               status: 'pending',
               scores: { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0 },
               matchId: generateShortId()
@@ -1583,7 +1583,7 @@ export default function PointsTable({
             player2Name: p2.playerName,
             groupName: 'Semi Finals',
             matchType: 'semi',
-            pointsTarget: '21',
+            pointsTarget: tournament?.sport === 'pickleball' ? '11' : (tournament?.sport === 'table_tennis' ? '11' : '21'),
             status: 'pending',
             scores: { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0 },
             matchId: generateShortId()
@@ -1631,7 +1631,7 @@ export default function PointsTable({
           player2Name: winners[1]?.name,
           groupName: 'Finals',
           matchType: 'final',
-          pointsTarget: '21',
+          pointsTarget: tournament?.sport === 'pickleball' ? '11' : (tournament?.sport === 'table_tennis' ? '11' : '21'),
           status: 'pending',
           scores: { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0 },
           matchId: generateShortId()
@@ -1681,7 +1681,7 @@ export default function PointsTable({
             player2Name: p2.playerName,
             groupName: 'Finals',
             matchType: 'final',
-            pointsTarget: '21',
+            pointsTarget: tournament?.sport === 'pickleball' ? '11' : (tournament?.sport === 'table_tennis' ? '11' : '21'),
             status: 'pending',
             scores: { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0 },
             matchId: generateShortId()
