@@ -112,7 +112,7 @@ export default function FixtureManager({
   const [scP2g4, setScP2g4] = useState('0');
   const [scP1g5, setScP1g5] = useState('0');
   const [scP2g5, setScP2g5] = useState('0');
-  const [scoringStatus, setScoringStatus] = useState<'pending' | 'live' | 'completed'>('completed');
+  const [scoringStatus, setScoringStatus] = useState<'pending' | 'live' | 'completed' | 'no_match'>('completed');
   const [isWalkover, setIsWalkover] = useState(false);
   const [walkoverWinner, setWalkoverWinner] = useState<'player1' | 'player2'>('player1');
   const [scoringPointsTarget, setScoringPointsTarget] = useState('15');
@@ -837,6 +837,7 @@ export default function FixtureManager({
       // Finally, update the fixture document
       await updateDoc(doc(db, `tournaments/${tournamentId}/fixtures`, fixtureId), {
         status: scoringStatus,
+        isNoMatch: scoringStatus === 'no_match',
         scores: s,
         isWalkover,
         walkoverWinner,
@@ -2059,6 +2060,7 @@ export default function FixtureManager({
                     <option value="completed">Completed (Finalized)</option>
                     <option value="live">Live (Draft/In-Progress)</option>
                     <option value="pending">Pending (Clear Scores)</option>
+                    <option value="no_match">🚫 No Match / Cancelled (0 Points)</option>
                   </select>
                 </div>
                 <div className="flex items-end pb-1.5">

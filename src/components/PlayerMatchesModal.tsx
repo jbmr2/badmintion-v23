@@ -10,10 +10,21 @@ import { motion } from 'motion/react';
 interface Fixture {
   id: string;
   matchId?: string;
-  player1Id: string;
-  player1Name: string;
-  player2Id: string;
-  player2Name: string;
+  player1Id?: string;
+  player1Name?: string;
+  player2Id?: string;
+  player2Name?: string;
+  player1aId?: string;
+  player1aName?: string;
+  player1bId?: string;
+  player1bName?: string;
+  player2aId?: string;
+  player2aName?: string;
+  player2bId?: string;
+  player2bName?: string;
+  isDoubles?: boolean;
+  isWalkover?: boolean;
+  walkoverWinner?: 'player1' | 'player2';
   status: string; // 'pending' | 'live' | 'completed'
   groupName?: string;
   matchType?: string;
@@ -26,6 +37,10 @@ interface Fixture {
     p2g2?: number;
     p1g3?: number;
     p2g3?: number;
+    p1g4?: number;
+    p2g4?: number;
+    p1g5?: number;
+    p2g5?: number;
   };
   finalizedAt?: number;
 }
@@ -37,6 +52,53 @@ interface PlayerMatchesModalProps {
   onClose: () => void;
   playerL1Map?: Record<string, string>;
   playerL2Map?: Record<string, string>;
+}
+
+// Helper function to check if target player or pair is on a specific side
+function isPlayerOrTeamInSide(
+  targetId: string,
+  targetName: string,
+  sideId?: string,
+  sideAId?: string,
+  sideBId?: string,
+  sideName?: string,
+  sideAName?: string,
+  sideBName?: string
+): boolean {
+  // 1. Direct ID check
+  if (targetId) {
+    if (sideId && sideId === targetId) return true;
+    if (sideAId && sideAId === targetId) return true;
+    if (sideBId && sideBId === targetId) return true;
+  }
+
+  // 2. Direct Name / Partial Name check
+  if (targetName) {
+    const normTarget = targetName.toLowerCase().trim();
+    if (!normTarget) return false;
+
+    if (sideName) {
+      const normSideName = sideName.toLowerCase().trim();
+      if (normSideName === normTarget) return true;
+      if (normSideName.includes(normTarget) || normTarget.includes(normSideName)) return true;
+    }
+
+    if (sideAName) {
+      const normAName = sideAName.toLowerCase().trim();
+      if (normAName === normTarget) return true;
+      if (normAName && normTarget.includes(normAName)) return true;
+      if (normAName && normAName.includes(normTarget)) return true;
+    }
+
+    if (sideBName) {
+      const normBName = sideBName.toLowerCase().trim();
+      if (normBName === normTarget) return true;
+      if (normBName && normTarget.includes(normBName)) return true;
+      if (normBName && normBName.includes(normTarget)) return true;
+    }
+  }
+
+  return false;
 }
 
 export default function PlayerMatchesModal({ 
@@ -52,7 +114,7 @@ export default function PlayerMatchesModal({
   const [activeSubTab, setActiveSubTab] = useState<'all' | 'completed' | 'scheduled'>('all');
 
   useEffect(() => {
-    if (!tournamentId || !playerId) return;
+    if (!tournamentId || (!playerId && !playerName)) return;
 
     const qFixtures = query(collection(db, `tournaments/${tournamentId}/fixtures`));
     const unsubscribe = onSnapshot(qFixtures, (snapshot) => {
@@ -61,8 +123,20 @@ export default function PlayerMatchesModal({
         ...doc.data()
       })) as Fixture[];
 
-      // Filter to only fixtures involving this player
-      const filtered = allFixtures.filter(f => f.player1Id === playerId || f.player2Id === playerId);
+      // Filter to only fixtures involving this player / team
+      const filtered = allFixtures.filter(f => {
+        const inP1 = isPlayerOrTeamInSide(
+          playerId, playerName,
+          f.player1Id, f.player1aId, f.player1bId,
+          f.player1Name, f.player1aName, f.player1bName
+        );
+        const inP2 = isPlayerOrTeamInSide(
+          playerId, playerName,
+          f.player2Id, f.player2aId, f.player2bId,
+          f.player2Name, f.player2aName, f.player2bName
+        );
+        return inP1 || inP2;
+      });
 
       // Sort: Completed matches sorted by finalizedAt desc, other matches sorted by matchId/type or insertion
       filtered.sort((a, b) => {
@@ -82,23 +156,40 @@ export default function PlayerMatchesModal({
     });
 
     return () => unsubscribe();
-  }, [tournamentId, playerId]);
-
-  // Helper to check if a set was won by a specific player in a fixture
-  const didPlayerWinSet = (scores: any, setNum: number, isPlayer1: boolean) => {
-    if (!scores) return false;
-    const p1 = scores[`p1g${setNum}`] ?? 0;
-    const p2 = scores[`p2g${setNum}`] ?? 0;
-    if (p1 === 0 && p2 === 0) return false;
-    return isPlayer1 ? p1 > p2 : p2 > p1;
-  };
+  }, [tournamentId, playerId, playerName]);
 
   // Calculate Statistics
   const stats = fixtures.reduce((acc, f) => {
-    if (f.status !== 'completed' || !f.scores) return acc;
-    
+    if (f.status !== 'completed') return acc;
+
+    const isP1 = isPlayerOrTeamInSide(
+      playerId, playerName,
+      f.player1Id, f.player1aId, f.player1bId,
+      f.player1Name, f.player1aName, f.player1bName
+    );
+    const isP2 = isPlayerOrTeamInSide(
+      playerId, playerName,
+      f.player2Id, f.player2aId, f.player2bId,
+      f.player2Name, f.player2aName, f.player2bName
+    );
+
+    if (!isP1 && !isP2) return acc;
+
     acc.played++;
-    const isP1 = f.player1Id === playerId;
+
+    // Walkover handling
+    if (f.isWalkover) {
+      const winnerIsP1 = f.walkoverWinner === 'player1';
+      const winnerIsP2 = f.walkoverWinner === 'player2';
+      if ((isP1 && winnerIsP1) || (isP2 && winnerIsP2)) {
+        acc.wins++;
+      } else {
+        acc.losses++;
+      }
+      return acc;
+    }
+
+    if (!f.scores) return acc;
     const s = f.scores;
 
     // Count sets won and lost
@@ -107,9 +198,9 @@ export default function PlayerMatchesModal({
     let ptsScored = 0;
     let ptsAgainst = 0;
 
-    for (let i = 1; i <= 3; i++) {
-      const p1 = s[`p1g${i}`] ?? 0;
-      const p2 = s[`p2g${i}`] ?? 0;
+    for (let i = 1; i <= 5; i++) {
+      const p1 = s[`p1g${i}` as keyof typeof s] ?? 0;
+      const p2 = s[`p2g${i}` as keyof typeof s] ?? 0;
       
       if (p1 > 0 || p2 > 0) {
         ptsScored += isP1 ? p1 : p2;
@@ -200,7 +291,7 @@ export default function PlayerMatchesModal({
                   </span>
                 )}
                 <span className="text-[10px] font-mono text-slate-400 font-bold bg-slate-50 border border-slate-150 px-2 py-0.5 rounded">
-                  ID: {playerId.slice(0, 6).toUpperCase()}
+                  ID: {(playerId || 'N/A').slice(0, 6).toUpperCase()}
                 </span>
               </div>
             </div>
@@ -335,16 +426,34 @@ export default function PlayerMatchesModal({
           ) : (
             <div className="space-y-3.5">
               {displayedFixtures.map((f) => {
-                const isP1 = f.player1Id === playerId;
-                const isP2 = f.player2Id === playerId;
+                const isP1 = isPlayerOrTeamInSide(
+                  playerId, playerName,
+                  f.player1Id, f.player1aId, f.player1bId,
+                  f.player1Name, f.player1aName, f.player1bName
+                );
+                const isP2 = isPlayerOrTeamInSide(
+                  playerId, playerName,
+                  f.player2Id, f.player2aId, f.player2bId,
+                  f.player2Name, f.player2aName, f.player2bName
+                );
                 
                 // Determine winner
                 let winnerKey: 'player1' | 'player2' | null = null;
-                if (f.status === 'completed' && f.scores) {
-                  const s = f.scores;
-                  const p1Sets = (s.p1g1! > s.p2g1! ? 1 : 0) + (s.p1g2! > s.p2g2! ? 1 : 0) + (s.p1g3! > s.p2g3! ? 1 : 0);
-                  const p2Sets = (s.p2g1! > s.p1g1! ? 1 : 0) + (s.p2g2! > s.p1g2! ? 1 : 0) + (s.p2g3! > s.p1g3! ? 1 : 0);
-                  winnerKey = p1Sets > p2Sets ? 'player1' : p2Sets > p1Sets ? 'player2' : null;
+                if (f.status === 'completed') {
+                  if (f.isWalkover) {
+                    winnerKey = f.walkoverWinner === 'player1' ? 'player1' : f.walkoverWinner === 'player2' ? 'player2' : null;
+                  } else if (f.scores) {
+                    const s = f.scores;
+                    let p1Sets = 0;
+                    let p2Sets = 0;
+                    for (let i = 1; i <= 5; i++) {
+                      const p1G = s[`p1g${i}` as keyof typeof s] ?? 0;
+                      const p2G = s[`p2g${i}` as keyof typeof s] ?? 0;
+                      if (p1G > p2G) p1Sets++;
+                      else if (p2G > p1G) p2Sets++;
+                    }
+                    winnerKey = p1Sets > p2Sets ? 'player1' : p2Sets > p1Sets ? 'player2' : null;
+                  }
                 }
 
                 const didUserWin = (isP1 && winnerKey === 'player1') || (isP2 && winnerKey === 'player2');
@@ -352,13 +461,11 @@ export default function PlayerMatchesModal({
 
                 // Determine border and coloring based on result
                 let cardBorder = 'border-slate-150 hover:border-slate-300';
-                let indicatorBg = 'bg-slate-300';
                 let resultBadge = null;
 
                 if (f.status === 'completed') {
                   if (didUserWin) {
                     cardBorder = 'border-emerald-200/90 hover:border-emerald-300 bg-emerald-50/10';
-                    indicatorBg = 'bg-emerald-500';
                     resultBadge = (
                       <span className="text-[9px] font-black text-emerald-700 bg-emerald-100 border border-emerald-200 px-1.5 py-0.5 rounded uppercase">
                         WON
@@ -366,7 +473,6 @@ export default function PlayerMatchesModal({
                     );
                   } else if (didUserLose) {
                     cardBorder = 'border-rose-150 hover:border-rose-250 bg-rose-50/10';
-                    indicatorBg = 'bg-rose-500';
                     resultBadge = (
                       <span className="text-[9px] font-black text-rose-700 bg-rose-100 border border-rose-200 px-1.5 py-0.5 rounded uppercase">
                         LOST
@@ -375,7 +481,6 @@ export default function PlayerMatchesModal({
                   }
                 } else if (f.status === 'live') {
                   cardBorder = 'border-indigo-400 ring-4 ring-indigo-50 bg-indigo-50/5';
-                  indicatorBg = 'bg-indigo-500 animate-ping';
                   resultBadge = (
                     <span className="text-[9px] font-black text-indigo-700 bg-indigo-100 border border-indigo-200 px-1.5 py-0.5 rounded uppercase animate-pulse flex items-center gap-1">
                       <span className="w-1.5 h-1.5 rounded-full bg-indigo-600 animate-ping" /> LIVE
@@ -388,6 +493,9 @@ export default function PlayerMatchesModal({
                     </span>
                   );
                 }
+
+                const p1DisplayName = f.player1Name || (f.player1aName ? (f.player1bName ? `${f.player1aName} & ${f.player1bName}` : f.player1aName) : 'Team 1');
+                const p2DisplayName = f.player2Name || (f.player2aName ? (f.player2bName ? `${f.player2aName} & ${f.player2bName}` : f.player2aName) : 'Team 2');
 
                 return (
                   <div 
@@ -417,10 +525,10 @@ export default function PlayerMatchesModal({
                                 ? 'font-bold text-slate-800' 
                                 : 'font-medium text-slate-600'
                           }`}>
-                            {f.player1Name}
+                            {p1DisplayName}
                           </span>
                           {isP1 && (
-                            <span className="text-[8px] font-extrabold text-slate-400 uppercase tracking-widest">
+                            <span className="text-[8px] font-extrabold text-indigo-600 bg-indigo-50 border border-indigo-100 px-1.5 py-0.25 rounded uppercase tracking-wider">
                               You
                             </span>
                           )}
@@ -436,10 +544,10 @@ export default function PlayerMatchesModal({
                                 ? 'font-bold text-slate-800' 
                                 : 'font-medium text-slate-600'
                           }`}>
-                            {f.player2Name}
+                            {p2DisplayName}
                           </span>
                           {isP2 && (
-                            <span className="text-[8px] font-extrabold text-slate-400 uppercase tracking-widest">
+                            <span className="text-[8px] font-extrabold text-indigo-600 bg-indigo-50 border border-indigo-100 px-1.5 py-0.25 rounded uppercase tracking-wider">
                               You
                             </span>
                           )}
@@ -455,7 +563,7 @@ export default function PlayerMatchesModal({
                             Set Scores
                           </span>
                           <div className="flex items-center gap-1.5 font-mono">
-                            {[1, 2, 3].map((gIndex) => {
+                            {[1, 2, 3, 4, 5].map((gIndex) => {
                               const p1G = f.scores?.[`p1g${gIndex}` as keyof typeof f.scores];
                               const p2G = f.scores?.[`p2g${gIndex}` as keyof typeof f.scores];
                               
@@ -517,3 +625,4 @@ export default function PlayerMatchesModal({
     </div>
   );
 }
+

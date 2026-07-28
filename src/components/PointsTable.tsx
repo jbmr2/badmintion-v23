@@ -18,7 +18,9 @@ import {
   TrendingUp,
   AlertCircle,
   Flame,
-  Search
+  Search,
+  X,
+  Edit3
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import PlayerMatchesModal from './PlayerMatchesModal';
@@ -84,6 +86,184 @@ export default function PointsTable({
   const [activeTab, setActiveTab] = useState<'standings' | 'brackets' | 'schedule' | 'leaderboards'>('standings');
   const [fixtureToDelete, setFixtureToDelete] = useState<any | null>(null);
   const [selectedPlayerForMatches, setSelectedPlayerForMatches] = useState<{ id: string; name: string } | null>(null);
+
+  // States for Quick Bracket Match Setup Modal
+  const [bracketSetupModal, setBracketSetupModal] = useState<{
+    isOpen: boolean;
+    stageKey: 'PQ' | 'QF' | 'SF' | 'FINAL';
+    stageName: string;
+    matchType: 'pre_quarter' | 'quarter' | 'semi' | 'final';
+    slotIndex: number;
+    existingFixture?: any;
+  } | null>(null);
+
+  const [bmIsDoubles, setBmIsDoubles] = useState(false);
+  const [bmDoublesMode, setBmDoublesMode] = useState<'pair' | 'custom'>('pair');
+  const [bmPlayer1, setBmPlayer1] = useState('');
+  const [bmPlayer2, setBmPlayer2] = useState('');
+  const [bmPlayer1a, setBmPlayer1a] = useState('');
+  const [bmPlayer1b, setBmPlayer1b] = useState('');
+  const [bmPlayer2a, setBmPlayer2a] = useState('');
+  const [bmPlayer2b, setBmPlayer2b] = useState('');
+  const [bmPair1, setBmPair1] = useState('');
+  const [bmPair2, setBmPair2] = useState('');
+  const [bmPointsTarget, setBmPointsTarget] = useState('15');
+  const [bmCourt, setBmCourt] = useState('');
+  const [bmStatus, setBmStatus] = useState<'pending' | 'completed' | 'no_match'>('pending');
+  const [bmSaving, setBmSaving] = useState(false);
+
+  const handleOpenBracketSetupModal = (stageKey: 'PQ' | 'QF' | 'SF' | 'FINAL', slotIndex: number, existingFixture?: any) => {
+    const stageMap = {
+      PQ: { name: 'Pre-Quarters', matchType: 'pre_quarter' as const, defaultPts: '15' },
+      QF: { name: 'Quarter Finals', matchType: 'quarter' as const, defaultPts: tournament?.sport === 'pickleball' ? '11' : '15' },
+      SF: { name: 'Semi Finals', matchType: 'semi' as const, defaultPts: '21' },
+      FINAL: { name: 'Grand Final', matchType: 'final' as const, defaultPts: '21' },
+    };
+    const config = stageMap[stageKey];
+
+    if (existingFixture) {
+      const isDbl = !!(existingFixture.isDoubles || existingFixture.player1aId || existingFixture.player1bId);
+      setBmIsDoubles(isDbl);
+      setBmPlayer1(existingFixture.player1Id || '');
+      setBmPlayer2(existingFixture.player2Id || '');
+      setBmPlayer1a(existingFixture.player1aId || '');
+      setBmPlayer1b(existingFixture.player1bId || '');
+      setBmPlayer2a(existingFixture.player2aId || '');
+      setBmPlayer2b(existingFixture.player2bId || '');
+      setBmPointsTarget(existingFixture.pointsTarget || config.defaultPts);
+      setBmCourt(existingFixture.court || '');
+      setBmStatus(existingFixture.status === 'no_match' || existingFixture.isNoMatch ? 'no_match' : existingFixture.status || 'pending');
+    } else {
+      setBmIsDoubles(tournament?.format === 'doubles' || (tournament?.category && tournament.category.toLowerCase().includes('doubles')));
+      setBmPlayer1('');
+      setBmPlayer2('');
+      setBmPlayer1a('');
+      setBmPlayer1b('');
+      setBmPlayer2a('');
+      setBmPlayer2b('');
+      setBmPair1('');
+      setBmPair2('');
+      setBmPointsTarget(config.defaultPts);
+      setBmCourt('');
+      setBmStatus('pending');
+    }
+
+    setBracketSetupModal({
+      isOpen: true,
+      stageKey,
+      stageName: config.name,
+      matchType: config.matchType,
+      slotIndex,
+      existingFixture
+    });
+  };
+
+  const handleSaveBracketMatch = async () => {
+    if (!bracketSetupModal) return;
+    setBmSaving(true);
+    try {
+      const playerMapObj: Record<string, string> = {};
+      players.forEach(p => { playerMapObj[p.id] = p.name; });
+
+      const generateShortIdLocal = () => Math.random().toString(36).substring(2, 8).toUpperCase();
+
+      let fixtureData: any = {
+        groupName: bracketSetupModal.stageName,
+        matchType: bracketSetupModal.matchType,
+        pointsTarget: bmPointsTarget || '15',
+        court: bmCourt.trim() || '',
+        status: bmStatus,
+        isNoMatch: bmStatus === 'no_match',
+        scores: bracketSetupModal.existingFixture?.scores || { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0 }
+      };
+
+      if (bmIsDoubles) {
+        fixtureData.isDoubles = true;
+        let p1a = '', p1b = '', p2a = '', p2b = '';
+
+        if (bmDoublesMode === 'pair') {
+          if (!bmPair1 || !bmPair2 || bmPair1 === bmPair2) {
+            alert("Please select two distinct doubles pairs for Team 1 and Team 2.");
+            setBmSaving(false);
+            return;
+          }
+          const pair1Players = players.filter(p => p.pairId === bmPair1);
+          p1a = pair1Players[0]?.id || '';
+          p1b = pair1Players[1]?.id || '';
+
+          const pair2Players = players.filter(p => p.pairId === bmPair2);
+          p2a = pair2Players[0]?.id || '';
+          p2b = pair2Players[1]?.id || '';
+        } else {
+          p1a = bmPlayer1a;
+          p1b = bmPlayer1b;
+          p2a = bmPlayer2a;
+          p2b = bmPlayer2b;
+
+          if (!p1a || !p2a) {
+            alert("Both teams must have at least one primary player selected.");
+            setBmSaving(false);
+            return;
+          }
+        }
+
+        fixtureData.player1aId = p1a;
+        fixtureData.player1aName = playerMapObj[p1a] || '';
+        fixtureData.player1bId = p1b;
+        fixtureData.player1bName = playerMapObj[p1b] || '';
+        fixtureData.player2aId = p2a;
+        fixtureData.player2aName = playerMapObj[p2a] || '';
+        fixtureData.player2bId = p2b;
+        fixtureData.player2bName = playerMapObj[p2b] || '';
+
+        fixtureData.player1Id = p1a;
+        fixtureData.player1Name = p1b ? `${playerMapObj[p1a]} & ${playerMapObj[p1b]}` : playerMapObj[p1a];
+        fixtureData.player2Id = p2a;
+        fixtureData.player2Name = p2b ? `${playerMapObj[p2a]} & ${playerMapObj[p2b]}` : playerMapObj[p2a];
+      } else {
+        if (!bmPlayer1 || !bmPlayer2 || bmPlayer1 === bmPlayer2) {
+          alert("Please select two distinct players.");
+          setBmSaving(false);
+          return;
+        }
+        fixtureData.isDoubles = false;
+        fixtureData.player1Id = bmPlayer1;
+        fixtureData.player1Name = playerMapObj[bmPlayer1] || '';
+        fixtureData.player2Id = bmPlayer2;
+        fixtureData.player2Name = playerMapObj[bmPlayer2] || '';
+      }
+
+      if (bracketSetupModal.existingFixture?.id) {
+        if (bmStatus === 'no_match') {
+          const existingMatch = matches.find(m => m.fixtureId === bracketSetupModal.existingFixture.id);
+          if (existingMatch) {
+            const isDoublesMatch = !!(bracketSetupModal.existingFixture.isDoubles || bracketSetupModal.existingFixture.player1aId || bracketSetupModal.existingFixture.player1bId);
+            const oldWinner = existingMatch.winner;
+            const oldWinnerPlayerId = oldWinner === 'player1'
+              ? (isDoublesMatch ? bracketSetupModal.existingFixture.player1aId : bracketSetupModal.existingFixture.player1Id)
+              : (isDoublesMatch ? bracketSetupModal.existingFixture.player2aId : bracketSetupModal.existingFixture.player2Id);
+
+            if (oldWinnerPlayerId) {
+              const pointsDelta = getPointsDelta(bracketSetupModal.existingFixture);
+              await adjustTeamPoints(oldWinnerPlayerId, -pointsDelta, bracketSetupModal.existingFixture);
+            }
+            await deleteDoc(doc(db, `tournaments/${tournamentId}/matches`, existingMatch.id));
+          }
+        }
+        await updateDoc(doc(db, `tournaments/${tournamentId}/fixtures`, bracketSetupModal.existingFixture.id), fixtureData);
+      } else {
+        const newRef = await addDoc(collection(db, `tournaments/${tournamentId}/fixtures`), fixtureData);
+        await updateDoc(newRef, { matchId: generateShortIdLocal() });
+      }
+
+      setBracketSetupModal(null);
+    } catch (e) {
+      console.error("Error saving bracket match:", e);
+      alert("Failed to save match. Please try again.");
+    } finally {
+      setBmSaving(false);
+    }
+  };
 
   // States for Interactive Visual Brackets & Player Leaderboards
   const bracketContainerRef = useRef<HTMLDivElement>(null);
@@ -943,22 +1123,31 @@ export default function PointsTable({
           }
         } else {
           // Standard women category where all female players get the bonus
+          let team1NeedsBonus = false;
           team1PlayerIds.forEach(pId => {
             if (isPlayerFemale(pId, fixture.groupName)) {
               if (!awardedFemaleBonuses.has(pId)) {
+                team1NeedsBonus = true;
                 awardedFemaleBonuses.add(pId);
-                groupedStats[groupName][p1].femaleBonusPoints = (groupedStats[groupName][p1].femaleBonusPoints || 0) + 5;
               }
             }
           });
+          if (team1NeedsBonus) {
+            groupedStats[groupName][p1].femaleBonusPoints = (groupedStats[groupName][p1].femaleBonusPoints || 0) + 5;
+          }
+
+          let team2NeedsBonus = false;
           team2PlayerIds.forEach(pId => {
             if (isPlayerFemale(pId, fixture.groupName)) {
               if (!awardedFemaleBonuses.has(pId)) {
+                team2NeedsBonus = true;
                 awardedFemaleBonuses.add(pId);
-                groupedStats[groupName][p2].femaleBonusPoints = (groupedStats[groupName][p2].femaleBonusPoints || 0) + 5;
               }
             }
           });
+          if (team2NeedsBonus) {
+            groupedStats[groupName][p2].femaleBonusPoints = (groupedStats[groupName][p2].femaleBonusPoints || 0) + 5;
+          }
         }
       }
 
@@ -1729,13 +1918,22 @@ export default function PointsTable({
           <div className="flex justify-between items-center text-[10px] font-black text-amber-400 uppercase tracking-widest border-b border-slate-800 pb-2.5 mb-3.5 pr-6">
             <span>CHAMPIONSHIP FINALS ({f.pointsTarget || '21'} pts) {f.court ? `• ${f.court}` : ''}</span>
             {canEdit && (
-              <button 
-                onClick={() => setFixtureToDelete(f)}
-                className="text-amber-500/60 hover:text-rose-400 transition p-1 hover:bg-slate-800 rounded-lg shrink-0"
-                title="Delete Grand Final"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
+              <div className="flex items-center gap-1 shrink-0">
+                <button 
+                  onClick={() => handleOpenBracketSetupModal(stageLabel as any, idx, f)}
+                  className="text-amber-500/60 hover:text-amber-300 transition p-1 hover:bg-slate-800 rounded-lg shrink-0"
+                  title="Edit Grand Final Match"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                </button>
+                <button 
+                  onClick={() => setFixtureToDelete(f)}
+                  className="text-amber-500/60 hover:text-rose-400 transition p-1 hover:bg-slate-800 rounded-lg shrink-0"
+                  title="Delete Grand Final"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
             )}
           </div>
 
@@ -1874,13 +2072,22 @@ export default function PointsTable({
         <div className="flex justify-between items-center text-[9px] font-black text-slate-400 uppercase tracking-widest bg-slate-50 border-b border-slate-100 px-3 py-1.5">
           <span>{stageLabel} {idx + 1} ({f.pointsTarget || '21'} pts) {f.court ? `• ${f.court}` : ''}</span>
           {canEdit && (
-            <button 
-              onClick={() => setFixtureToDelete(f)}
-              className="text-slate-400 hover:text-rose-600 transition p-1 hover:bg-rose-50 rounded-lg shrink-0 opacity-0 group-hover:opacity-100"
-              title="Delete Fixture"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-            </button>
+            <div className="flex items-center gap-1 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
+              <button 
+                onClick={() => handleOpenBracketSetupModal(stageLabel as any, idx, f)}
+                className="text-slate-400 hover:text-indigo-600 transition p-1 hover:bg-indigo-50 rounded-lg"
+                title="Edit Match / Assign Players"
+              >
+                <Edit3 className="w-3.5 h-3.5" />
+              </button>
+              <button 
+                onClick={() => setFixtureToDelete(f)}
+                className="text-slate-400 hover:text-rose-600 transition p-1 hover:bg-rose-50 rounded-lg"
+                title="Delete Fixture"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            </div>
           )}
         </div>
 
@@ -2015,17 +2222,32 @@ export default function PointsTable({
     );
   };
 
-  // Helper to render placeholder card to keep visual tree symmetry
+  // Helper to render placeholder card to keep visual tree symmetry with direct match creation
   const renderBracketPlaceholderCard = (stageLabel: string, idx: number) => {
+    const stageTitle = stageLabel === 'PQ' ? 'Pre-Quarter' : stageLabel === 'QF' ? 'Quarter Final' : stageLabel === 'SF' ? 'Semi Final' : 'Grand Final';
     return (
       <div 
+        key={`${stageLabel}-placeholder-${idx}`}
         id={`match-card-${stageLabel}-${idx}`}
-        className="bg-slate-50/40 border-2 border-dashed border-slate-200 rounded-2xl p-4 text-center flex flex-col justify-center items-center h-[120px] w-[260px] mx-auto select-none shrink-0"
+        onClick={() => handleOpenBracketSetupModal(stageLabel as any, idx)}
+        className="group relative bg-white/60 hover:bg-indigo-50/60 border-2 border-dashed border-slate-200 hover:border-indigo-400 rounded-2xl p-3 text-center flex flex-col justify-between items-center h-[120px] w-[260px] mx-auto select-none shrink-0 transition-all duration-200 cursor-pointer shadow-2xs hover:shadow-md"
       >
-        <span className="text-[9px] font-black text-slate-400 uppercase tracking-wider mb-1">
-          {stageLabel === 'PQ' ? 'Pre-Quarter' : stageLabel === 'QF' ? 'Quarter Final' : stageLabel === 'SF' ? 'Semi Final' : 'Grand Final'} {idx + 1}
+        <span className="text-[9px] font-black text-slate-400 group-hover:text-indigo-600 uppercase tracking-widest transition">
+          {stageTitle} {idx + 1}
         </span>
-        <p className="text-[10px] font-bold text-slate-400/80">Waiting for Seeding</p>
+        <div className="flex flex-col items-center gap-1.5 my-auto">
+          <p className="text-[10px] font-extrabold text-slate-400/80 group-hover:text-slate-600 transition">Waiting for Seeding</p>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              handleOpenBracketSetupModal(stageLabel as any, idx);
+            }}
+            className="inline-flex items-center gap-1 bg-indigo-600 hover:bg-indigo-700 text-white font-black text-[10px] px-3 py-1 rounded-xl shadow-xs transition-all transform group-hover:scale-105"
+          >
+            <Plus className="w-3 h-3" /> Add Match
+          </button>
+        </div>
       </div>
     );
   };
@@ -2355,7 +2577,7 @@ export default function PointsTable({
                         </thead>
                         <tbody className="divide-y divide-slate-100">
                           {sortedParentTeams.map((pt, idx) => (
-                            <tr key={pt.name} className="hover:bg-slate-50/50 transition">
+                            <tr key={`${pt.name}-${idx}`} className="hover:bg-slate-50/50 transition">
                               <td className="p-2 text-center font-bold text-slate-400">#{idx + 1}</td>
                               <td className="p-2 font-extrabold text-slate-800">{pt.name}</td>
                               <td className="p-2 text-slate-500 font-semibold">{pt.rootName}</td>
@@ -2387,7 +2609,7 @@ export default function PointsTable({
                         </thead>
                         <tbody className="divide-y divide-slate-100">
                           {sortedRoots.map((rt, idx) => (
-                            <tr key={rt.name} className="hover:bg-slate-50/50 transition">
+                            <tr key={`${rt.name}-${idx}`} className="hover:bg-slate-50/50 transition">
                               <td className="p-2 text-center font-bold text-slate-400">#{idx + 1}</td>
                               <td className="p-2 font-extrabold text-slate-800">{rt.name}</td>
                               <td className="p-2 text-center font-bold text-emerald-600">{rt.wins}</td>
@@ -2453,7 +2675,7 @@ export default function PointsTable({
                             const isPromoted = idx < qualifiersCount; // Dynamic qualify limit!
                             return (
                             <tr 
-                              key={p.playerName} 
+                              key={p.playerId || `${p.playerName}-${idx}`} 
                               className={`hover:bg-slate-50/50 transition ${
                                 isPromoted ? 'bg-emerald-50/20 border-l-4 border-l-emerald-500' : ''
                               }`}
@@ -3364,6 +3586,286 @@ export default function PointsTable({
             playerL1Map={playerL1Map}
             playerL2Map={playerL2Map}
           />
+        )}
+      </AnimatePresence>
+
+      {/* Quick Bracket Match Setup Modal */}
+      <AnimatePresence>
+        {bracketSetupModal?.isOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              className="bg-white rounded-3xl shadow-2xl border border-slate-100 w-full max-w-lg overflow-hidden flex flex-col max-h-[90vh]"
+            >
+              {/* Header */}
+              <div className="bg-slate-900 text-white p-5 flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-2xl bg-indigo-600/30 border border-indigo-500/30 flex items-center justify-center text-indigo-400">
+                    <Plus className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] font-black uppercase tracking-wider bg-indigo-950 text-indigo-400 px-2 py-0.5 rounded border border-indigo-900">
+                        {bracketSetupModal.stageName}
+                      </span>
+                      <span className="text-[10px] font-bold text-slate-400">Match #{bracketSetupModal.slotIndex + 1}</span>
+                    </div>
+                    <h3 className="text-base font-black text-white mt-0.5">
+                      {bracketSetupModal.existingFixture ? 'Edit Bracket Match' : 'Setup Bracket Match'}
+                    </h3>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setBracketSetupModal(null)}
+                  className="text-slate-400 hover:text-white p-2 hover:bg-slate-800 rounded-xl transition"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Content Body */}
+              <div className="p-6 space-y-5 overflow-y-auto">
+                {/* Format Selector: Singles vs Doubles */}
+                <div>
+                  <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block mb-1.5">Match Format</label>
+                  <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-xl">
+                    <button
+                      type="button"
+                      onClick={() => setBmIsDoubles(false)}
+                      className={`py-2 text-xs font-bold rounded-lg transition-all ${!bmIsDoubles ? 'bg-white text-slate-800 shadow-xs' : 'text-slate-500 hover:text-slate-800'}`}
+                    >
+                      👤 Singles
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBmIsDoubles(true)}
+                      className={`py-2 text-xs font-bold rounded-lg transition-all ${bmIsDoubles ? 'bg-white text-slate-800 shadow-xs' : 'text-slate-500 hover:text-slate-800'}`}
+                    >
+                      👥 Doubles / Mixed
+                    </button>
+                  </div>
+                </div>
+
+                {/* SINGLES MODE SELECTION */}
+                {!bmIsDoubles ? (
+                  <div className="space-y-4">
+                    {/* Player 1 */}
+                    <div>
+                      <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block mb-1.5">Player 1 (Team 1)</label>
+                      <select
+                        value={bmPlayer1}
+                        onChange={(e) => setBmPlayer1(e.target.value)}
+                        className="w-full border border-slate-200 p-3 rounded-2xl font-bold text-xs focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 bg-white"
+                      >
+                        <option value="">Select Player 1...</option>
+                        {players.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name} {p.groupName ? `(${p.groupName})` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {/* Player 2 */}
+                    <div>
+                      <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block mb-1.5">Player 2 (Team 2)</label>
+                      <select
+                        value={bmPlayer2}
+                        onChange={(e) => setBmPlayer2(e.target.value)}
+                        className="w-full border border-slate-200 p-3 rounded-2xl font-bold text-xs focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 bg-white"
+                      >
+                        <option value="">Select Player 2...</option>
+                        {players.map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name} {p.groupName ? `(${p.groupName})` : ''}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                ) : (
+                  /* DOUBLES MODE SELECTION */
+                  <div className="space-y-4">
+                    {/* Doubles Mode Toggle */}
+                    <div className="flex gap-4 border-b border-slate-100 pb-2">
+                      <button
+                        type="button"
+                        onClick={() => setBmDoublesMode('pair')}
+                        className={`text-xs font-extrabold pb-1 border-b-2 transition ${bmDoublesMode === 'pair' ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-slate-400 hover:text-slate-600'}`}
+                      >
+                        Select Registered Pairs
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBmDoublesMode('custom')}
+                        className={`text-xs font-extrabold pb-1 border-b-2 transition ${bmDoublesMode === 'custom' ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-slate-400 hover:text-slate-600'}`}
+                      >
+                        Custom Player Combination
+                      </button>
+                    </div>
+
+                    {bmDoublesMode === 'pair' ? (
+                      <div className="space-y-3.5">
+                        <div>
+                          <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block mb-1.5">Team 1 (Registered Pair)</label>
+                          <select
+                            value={bmPair1}
+                            onChange={(e) => setBmPair1(e.target.value)}
+                            className="w-full border border-slate-200 p-3 rounded-2xl font-bold text-xs focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 bg-white"
+                          >
+                            <option value="">Choose Team 1 Pair...</option>
+                            {registeredPairs.map((pair) => (
+                              <option key={pair.id} value={pair.id}>
+                                {pair.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block mb-1.5">Team 2 (Registered Pair)</label>
+                          <select
+                            value={bmPair2}
+                            onChange={(e) => setBmPair2(e.target.value)}
+                            className="w-full border border-slate-200 p-3 rounded-2xl font-bold text-xs focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 bg-white"
+                          >
+                            <option value="">Choose Team 2 Pair...</option>
+                            {registeredPairs.map((pair) => (
+                              <option key={pair.id} value={pair.id}>
+                                {pair.name}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="space-y-3.5">
+                        <div className="bg-slate-50 p-3 rounded-2xl border border-slate-150 space-y-2">
+                          <label className="text-[10px] font-black text-indigo-600 uppercase tracking-widest block">Team 1 Players</label>
+                          <div className="grid grid-cols-2 gap-2">
+                            <select
+                              value={bmPlayer1a}
+                              onChange={(e) => setBmPlayer1a(e.target.value)}
+                              className="w-full border border-slate-200 p-2.5 rounded-xl font-bold text-xs bg-white"
+                            >
+                              <option value="">Player 1A...</option>
+                              {players.map((p) => (
+                                <option key={p.id} value={p.id}>{p.name}</option>
+                              ))}
+                            </select>
+                            <select
+                              value={bmPlayer1b}
+                              onChange={(e) => setBmPlayer1b(e.target.value)}
+                              className="w-full border border-slate-200 p-2.5 rounded-xl font-bold text-xs bg-white"
+                            >
+                              <option value="">Player 1B (Optional)...</option>
+                              {players.map((p) => (
+                                <option key={p.id} value={p.id}>{p.name}</option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+
+                        <div className="bg-slate-50 p-3 rounded-2xl border border-slate-150 space-y-2">
+                          <label className="text-[10px] font-black text-indigo-600 uppercase tracking-widest block">Team 2 Players</label>
+                          <div className="grid grid-cols-2 gap-2">
+                            <select
+                              value={bmPlayer2a}
+                              onChange={(e) => setBmPlayer2a(e.target.value)}
+                              className="w-full border border-slate-200 p-2.5 rounded-xl font-bold text-xs bg-white"
+                            >
+                              <option value="">Player 2A...</option>
+                              {players.map((p) => (
+                                <option key={p.id} value={p.id}>{p.name}</option>
+                              ))}
+                            </select>
+                            <select
+                              value={bmPlayer2b}
+                              onChange={(e) => setBmPlayer2b(e.target.value)}
+                              className="w-full border border-slate-200 p-2.5 rounded-xl font-bold text-xs bg-white"
+                            >
+                              <option value="">Player 2B (Optional)...</option>
+                              {players.map((p) => (
+                                <option key={p.id} value={p.id}>{p.name}</option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Points Target & Court */}
+                <div className="grid grid-cols-2 gap-3 pt-2">
+                  <div>
+                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block mb-1.5">Points Target</label>
+                    <select
+                      value={bmPointsTarget}
+                      onChange={(e) => setBmPointsTarget(e.target.value)}
+                      className="w-full border border-slate-200 p-3 rounded-2xl font-bold text-xs bg-white"
+                    >
+                      <option value="11">11 Points</option>
+                      <option value="15">15 Points</option>
+                      <option value="21">21 Points</option>
+                      <option value="30">30 Points</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block mb-1.5">Court (Optional)</label>
+                    <input
+                      type="text"
+                      placeholder="e.g. Court 1"
+                      value={bmCourt}
+                      onChange={(e) => setBmCourt(e.target.value)}
+                      className="w-full border border-slate-200 p-3 rounded-2xl font-bold text-xs bg-white"
+                    />
+                  </div>
+                </div>
+
+                {/* Match Status Option */}
+                <div className="pt-2">
+                  <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest block mb-1.5">Match Status / Option</label>
+                  <select
+                    value={bmStatus}
+                    onChange={(e) => setBmStatus(e.target.value as any)}
+                    className="w-full border border-slate-200 p-3 rounded-2xl font-bold text-xs bg-white focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500"
+                  >
+                    <option value="pending">Scheduled Match (Standard)</option>
+                    <option value="completed">Completed Match</option>
+                    <option value="no_match">🚫 No Match / Cancelled (0 Points)</option>
+                  </select>
+                  {bmStatus === 'no_match' && (
+                    <p className="text-[10px] text-amber-700 font-bold mt-1.5 bg-amber-50 p-2.5 rounded-xl border border-amber-200/80">
+                      ⚠️ "No Match" option: If match does not happen, no ranking or leaderboard points will be awarded for this fixture.
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              {/* Footer Actions */}
+              <div className="bg-slate-50 p-4 border-t border-slate-150 flex items-center justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={() => setBracketSetupModal(null)}
+                  className="px-4 py-2.5 rounded-xl font-extrabold text-xs text-slate-600 hover:bg-slate-200 transition"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveBracketMatch}
+                  disabled={bmSaving}
+                  className="px-5 py-2.5 rounded-xl font-extrabold text-xs bg-indigo-600 hover:bg-indigo-700 text-white shadow-md transition disabled:opacity-50 flex items-center gap-2"
+                >
+                  {bmSaving ? 'Saving Match...' : 'Save & Add to Bracket'}
+                </button>
+              </div>
+            </motion.div>
+          </div>
         )}
       </AnimatePresence>
 

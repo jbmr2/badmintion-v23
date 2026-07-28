@@ -407,22 +407,31 @@ async function startServer() {
             }
           }
         } else {
+          let team1NeedsBonus = false;
           team1PlayerIds.forEach(pId => {
             if (isPlayerFemale(pId, fixture.groupName)) {
               if (!awardedFemaleBonuses.has(pId)) {
+                team1NeedsBonus = true;
                 awardedFemaleBonuses.add(pId);
-                groupedStats[groupName][p1].femaleBonusPoints = (groupedStats[groupName][p1].femaleBonusPoints || 0) + 5;
               }
             }
           });
+          if (team1NeedsBonus) {
+            groupedStats[groupName][p1].femaleBonusPoints = (groupedStats[groupName][p1].femaleBonusPoints || 0) + 5;
+          }
+
+          let team2NeedsBonus = false;
           team2PlayerIds.forEach(pId => {
             if (isPlayerFemale(pId, fixture.groupName)) {
               if (!awardedFemaleBonuses.has(pId)) {
+                team2NeedsBonus = true;
                 awardedFemaleBonuses.add(pId);
-                groupedStats[groupName][p2].femaleBonusPoints = (groupedStats[groupName][p2].femaleBonusPoints || 0) + 5;
               }
             }
           });
+          if (team2NeedsBonus) {
+            groupedStats[groupName][p2].femaleBonusPoints = (groupedStats[groupName][p2].femaleBonusPoints || 0) + 5;
+          }
         }
       }
 
