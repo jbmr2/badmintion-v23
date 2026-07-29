@@ -59,6 +59,7 @@ export default function APIPortal({ currentTournamentId, onBack }: APIPortalProp
   const [playerSearch, setPlayerSearch] = useState<string>('');
   const [fixtureSearch, setFixtureSearch] = useState<string>('');
   const [selectedCourtFilter, setSelectedCourtFilter] = useState<string>('');
+  const [selectedStageFilter, setSelectedStageFilter] = useState<string>('');
 
   // Fetch available tournaments
   useEffect(() => {
@@ -671,14 +672,14 @@ export default function APIPortal({ currentTournamentId, onBack }: APIPortalProp
                 </div>
 
                 {/* Fixture filters */}
-                <div className="grid grid-cols-2 gap-2 text-xs">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
                   <div className="relative">
                     <span className="absolute inset-y-0 left-0 pl-2.5 flex items-center text-slate-400">
                       <Search className="w-3 h-3" />
                     </span>
                     <input 
                       type="text" 
-                      placeholder="Filter match..."
+                      placeholder="Filter player or group..."
                       value={fixtureSearch}
                       onChange={(e) => setFixtureSearch(e.target.value)}
                       className="w-full pl-8 pr-2 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-[11px] font-semibold focus:ring-1 focus:ring-indigo-500 outline-none transition"
@@ -698,6 +699,58 @@ export default function APIPortal({ currentTournamentId, onBack }: APIPortalProp
                       <option value="Unassigned">No Court</option>
                     </select>
                   </div>
+
+                  <div className="relative">
+                    <select
+                      value={selectedStageFilter}
+                      onChange={(e) => setSelectedStageFilter(e.target.value)}
+                      className="w-full bg-indigo-50/80 border border-indigo-200 text-indigo-900 p-1.5 rounded-xl text-[11px] font-black focus:ring-1 focus:ring-indigo-500 outline-none cursor-pointer"
+                    >
+                      <option value="">🏆 All Match Stages</option>
+                      <option value="league">🏸 League Matches</option>
+                      <option value="pre_quarter">⚡ Pre-Quarters</option>
+                      <option value="quarter">🔥 Quarter Finals</option>
+                      <option value="semi">🏆 Semi Finals</option>
+                      <option value="final">👑 Grand Final</option>
+                    </select>
+                  </div>
+                </div>
+
+                {/* Stage Quick Tabs */}
+                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                  {[
+                    { id: '', label: 'All', icon: '⚡' },
+                    { id: 'league', label: 'League', icon: '🏸' },
+                    { id: 'pre_quarter', label: 'Pre-Quarters', icon: '⚡' },
+                    { id: 'quarter', label: 'Quarters', icon: '🔥' },
+                    { id: 'semi', label: 'Semi Finals', icon: '🏆' },
+                    { id: 'final', label: 'Grand Final', icon: '👑' }
+                  ].map(stg => {
+                    const count = (explorerData.fixtures || []).filter((f: any) => {
+                      const mt = (f.matchType || 'league').toLowerCase();
+                      if (!stg.id) return true;
+                      return mt === stg.id;
+                    }).length;
+
+                    const isActive = selectedStageFilter === stg.id;
+                    return (
+                      <button
+                        key={stg.id}
+                        onClick={() => setSelectedStageFilter(stg.id)}
+                        className={`px-2.5 py-1 rounded-lg text-[10px] font-extrabold flex items-center gap-1 transition cursor-pointer ${
+                          isActive 
+                            ? 'bg-indigo-600 text-white shadow-2xs' 
+                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200/80'
+                        }`}
+                      >
+                        <span>{stg.icon}</span>
+                        <span>{stg.label}</span>
+                        <span className={`px-1 py-0.2 rounded-full text-[8px] ${isActive ? 'bg-indigo-700 text-indigo-100' : 'bg-slate-200 text-slate-700'}`}>
+                          {count}
+                        </span>
+                      </button>
+                    );
+                  })}
                 </div>
 
                 {/* Fixture list */}
@@ -714,11 +767,18 @@ export default function APIPortal({ currentTournamentId, onBack }: APIPortalProp
                         (selectedCourtFilter === 'Unassigned' && !f.court) ||
                         (f.court === selectedCourtFilter);
 
-                      return matchesSearch && matchesCourt;
+                      const mt = (f.matchType || 'league').toLowerCase();
+                      const matchesStage = 
+                        !selectedStageFilter || 
+                        (selectedStageFilter === 'league' && (!f.matchType || mt === 'league')) ||
+                        (mt === selectedStageFilter);
+
+                      return matchesSearch && matchesCourt && matchesStage;
                     })
                     .map((f: any) => {
                       const isLive = f.status === 'live';
                       const isCompleted = f.status === 'completed';
+                      const matchType = (f.matchType || 'league').toLowerCase();
                       
                       return (
                         <div 
@@ -732,7 +792,36 @@ export default function APIPortal({ currentTournamentId, onBack }: APIPortalProp
                           }`}
                         >
                           <div className="flex justify-between items-center text-[10px]">
-                            <span className="font-extrabold text-slate-400">MATCH ID #{f.matchId || f.id.slice(0,5).toUpperCase()}</span>
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-extrabold text-slate-400">MATCH ID #{f.matchId || f.id.slice(0,5).toUpperCase()}</span>
+                              
+                              {/* Stage Badge */}
+                              {matchType === 'final' && (
+                                <span className="bg-gradient-to-r from-amber-500 to-amber-600 text-white font-black text-[9px] px-2 py-0.5 rounded-full shadow-2xs flex items-center gap-1">
+                                  👑 Grand Final
+                                </span>
+                              )}
+                              {matchType === 'semi' && (
+                                <span className="bg-purple-600 text-white font-black text-[9px] px-2 py-0.5 rounded-full shadow-2xs flex items-center gap-1">
+                                  🏆 Semi Final
+                                </span>
+                              )}
+                              {matchType === 'quarter' && (
+                                <span className="bg-blue-600 text-white font-bold text-[9px] px-2 py-0.5 rounded-full flex items-center gap-1">
+                                  🔥 Quarter Final
+                                </span>
+                              )}
+                              {matchType === 'pre_quarter' && (
+                                <span className="bg-teal-600 text-white font-bold text-[9px] px-2 py-0.5 rounded-full flex items-center gap-1">
+                                  ⚡ Pre-Quarter
+                                </span>
+                              )}
+                              {matchType === 'league' && (
+                                <span className="bg-slate-200 text-slate-700 font-bold text-[9px] px-2 py-0.5 rounded-full">
+                                  🏸 League Match
+                                </span>
+                              )}
+                            </div>
                             
                             {/* Status and Court Badges */}
                             <div className="flex items-center gap-1.5">
@@ -857,7 +946,12 @@ export default function APIPortal({ currentTournamentId, onBack }: APIPortalProp
                           </div>
 
                           <div className="mt-2 pt-2 border-t border-slate-100 text-[9px] text-slate-400 flex justify-between items-center">
-                            <span>Stage: <strong className="text-slate-600 capitalize font-semibold">{f.matchType || 'League'}</strong></span>
+                            <span>Stage: <strong className="text-indigo-600 font-black">
+                              {matchType === 'final' ? '👑 Grand Final' :
+                               matchType === 'semi' ? '🏆 Semi Finals' :
+                               matchType === 'quarter' ? '🔥 Quarter Finals' :
+                               matchType === 'pre_quarter' ? '⚡ Pre-Quarters' : '🏸 League Match'}
+                            </strong></span>
                             {f.groupName && <span>Group: <strong className="text-slate-600 font-semibold">{f.groupName}</strong></span>}
                           </div>
                         </div>

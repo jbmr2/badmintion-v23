@@ -112,6 +112,23 @@ export default function PointsTable({
   const [bmStatus, setBmStatus] = useState<'pending' | 'completed' | 'no_match'>('pending');
   const [bmSaving, setBmSaving] = useState(false);
 
+  // Category Scoring Format: 'auto' | 'standard' | 'rr_k'
+  const [scoringFormat, setScoringFormat] = useState<'auto' | 'standard' | 'rr_k'>('auto');
+
+  const isRRKFormat = useMemo(() => {
+    if (scoringFormat === 'rr_k') return true;
+    if (scoringFormat === 'standard') return false;
+
+    const tType = (tournament?.tournamentType || '').toLowerCase();
+    const tCat = (tournament?.category || '').toLowerCase();
+    const catList = Array.isArray(tournament?.categories) ? tournament.categories.join(' ').toLowerCase() : '';
+
+    const isRRType = tType.includes('rr') || tType.includes('round robin') || tCat.includes('rr') || catList.includes('rr');
+    const hasKnockoutFixtures = fixtures.some(f => f.matchType === 'semi' || f.matchType === 'final');
+
+    return isRRType || !hasKnockoutFixtures;
+  }, [scoringFormat, tournament, fixtures]);
+
   const handleOpenBracketSetupModal = (stageKey: 'PQ' | 'QF' | 'SF' | 'FINAL', slotIndex: number, existingFixture?: any) => {
     const stageMap = {
       PQ: { name: 'Pre-Quarters', matchType: 'pre_quarter' as const, defaultPts: '15' },
@@ -668,8 +685,85 @@ export default function PointsTable({
       }
     });
 
+    // For RR K (Round Robin Knockout) or single-group format where separate Semi/Final fixtures are not created:
+    // Top #1 ranked player gets 25 pts (Final Winner equivalent), Top #2 ranked player gets 15 pts (Semi Final / Runner-Up equivalent)
+    if (isRRKFormat && groups.length > 0) {
+      groups.forEach(group => {
+        const groupName = group.name || '';
+        if (
+          groupName.toLowerCase().includes('family') ||
+          groupName.toLowerCase().includes('kids')
+        ) {
+          return;
+        }
+
+        // Calculate wins & point differentials per player in this group
+        const playerStatsMap: Record<string, { wins: number; ptsScored: number; ptsAgainst: number }> = {};
+        matches.forEach(m => {
+          const f = fixtures.find(fix => fix.id === m.fixtureId);
+          if (!f || f.groupName !== groupName) return;
+
+          const s = m.scores || {};
+          const p1Scored = (s.p1g1 || 0) + (s.p1g2 || 0) + (s.p1g3 || 0) + (s.p1g4 || 0) + (s.p1g5 || 0);
+          const p2Scored = (s.p2g1 || 0) + (s.p2g2 || 0) + (s.p2g3 || 0) + (s.p2g4 || 0) + (s.p2g5 || 0);
+
+          if (f.player1Id) {
+            if (!playerStatsMap[f.player1Id]) playerStatsMap[f.player1Id] = { wins: 0, ptsScored: 0, ptsAgainst: 0 };
+            if (m.winner === 'player1') playerStatsMap[f.player1Id].wins++;
+            playerStatsMap[f.player1Id].ptsScored += p1Scored;
+            playerStatsMap[f.player1Id].ptsAgainst += p2Scored;
+          }
+
+          if (f.player2Id) {
+            if (!playerStatsMap[f.player2Id]) playerStatsMap[f.player2Id] = { wins: 0, ptsScored: 0, ptsAgainst: 0 };
+            if (m.winner === 'player2') playerStatsMap[f.player2Id].wins++;
+            playerStatsMap[f.player2Id].ptsScored += p2Scored;
+            playerStatsMap[f.player2Id].ptsAgainst += p1Scored;
+          }
+        });
+
+        const sortedGroupPlayers = Object.entries(playerStatsMap)
+          .sort((a, b) => {
+            if (b[1].wins !== a[1].wins) return b[1].wins - a[1].wins;
+            const aDiff = a[1].ptsScored - a[1].ptsAgainst;
+            const bDiff = b[1].ptsScored - b[1].ptsAgainst;
+            if (bDiff !== aDiff) return bDiff - aDiff;
+            return b[1].ptsScored - a[1].ptsScored;
+          })
+          .map(entry => entry[0]);
+
+        // Top #1 Rank = 25 Points (Final Winner)
+        if (sortedGroupPlayers.length >= 1) {
+          const top1Id = sortedGroupPlayers[0];
+          const top1Loc = allRootsPlayers.find(item => item.id === top1Id);
+          if (top1Loc) {
+            if (top1Loc.level1Name && parentStatsMap[top1Loc.level1Name]) {
+              parentStatsMap[top1Loc.level1Name].points += 25;
+            }
+            if (top1Loc.rootName && rootStatsMap[top1Loc.rootName]) {
+              rootStatsMap[top1Loc.rootName].points += 25;
+            }
+          }
+        }
+
+        // Top #2 Rank = 15 Points (Semi Finalist / Runner-Up)
+        if (sortedGroupPlayers.length >= 2) {
+          const top2Id = sortedGroupPlayers[1];
+          const top2Loc = allRootsPlayers.find(item => item.id === top2Id);
+          if (top2Loc) {
+            if (top2Loc.level1Name && parentStatsMap[top2Loc.level1Name]) {
+              parentStatsMap[top2Loc.level1Name].points += 15;
+            }
+            if (top2Loc.rootName && rootStatsMap[top2Loc.rootName]) {
+              rootStatsMap[top2Loc.rootName].points += 15;
+            }
+          }
+        }
+      });
+    }
+
     return { parentStatsMap, rootStatsMap };
-  }, [matches, fixtures, allRootsPlayers, roots, allRootsLevel1, tournament]);
+  }, [matches, fixtures, groups, allRootsPlayers, roots, allRootsLevel1, tournament, isRRKFormat]);
 
   const sortedParentTeams = useMemo(() => {
     return Object.entries(hierarchyStats.parentStatsMap).map(([name, stats]) => {
@@ -2478,7 +2572,21 @@ export default function PointsTable({
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          {/* Category Scoring Format Control */}
+          <div className="flex items-center gap-1.5 bg-slate-100 p-1 rounded-2xl border border-slate-200 text-xs font-bold text-slate-700">
+            <span className="pl-2 text-[10px] uppercase font-extrabold text-slate-500">Format:</span>
+            <select
+              value={scoringFormat}
+              onChange={(e) => setScoringFormat(e.target.value as any)}
+              className="bg-white border border-slate-200 rounded-xl px-2.5 py-1 text-xs font-extrabold text-slate-800 shadow-xs focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 cursor-pointer"
+            >
+              <option value="auto">⚡ Auto Format</option>
+              <option value="rr_k">🏆 RR K (Top #1: 25 Pts, Top #2: 15 Pts)</option>
+              <option value="standard">📊 Standard Bracket Knockout</option>
+            </select>
+          </div>
+
           <button
             onClick={downloadPointsTablePDF}
             className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 active:scale-98 text-white text-xs font-black rounded-xl transition shadow-xs cursor-pointer flex items-center gap-1.5"
@@ -2542,7 +2650,7 @@ export default function PointsTable({
             {/* Real-time Team and Root Standings Overview */}
             {sortedParentTeams.length > 0 && (
               <div className="bg-slate-50/50 p-6 rounded-3xl border border-slate-200/60 space-y-4">
-                <div className="flex items-center justify-between">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 className="font-extrabold text-sm text-slate-800 flex items-center gap-2">
                       <Trophy className="w-5 h-5 text-indigo-600" />
@@ -2553,9 +2661,23 @@ export default function PointsTable({
                     </p>
                   </div>
                   <span className="text-[10px] font-bold text-indigo-600 bg-indigo-50 border border-indigo-100 px-3 py-1 rounded-full">
-                    Points: League (5) • QF (10) • SF (15) • Final (25)
+                    {isRRKFormat ? '🏆 RR K Mode: Top #1 = 25 Pts | Top #2 = 15 Pts' : 'Points: League (5) • QF (10) • SF (15) • Final (25)'}
                   </span>
                 </div>
+
+                {isRRKFormat && (
+                  <div className="bg-gradient-to-r from-amber-500/10 via-indigo-500/10 to-purple-500/10 border border-amber-300/60 p-3 rounded-2xl flex items-center justify-between text-xs text-amber-950 font-bold shadow-2xs">
+                    <div className="flex items-center gap-2">
+                      <span className="text-base">🏆</span>
+                      <span>
+                        <strong>RR K (Round Robin Knockout) Active:</strong> In single group / RR K format, Top #1 Rank receives <strong>25 Points</strong> (Final Winner equivalent) & Top #2 Rank receives <strong>15 Points</strong> (Semi Finalist / Runner Up equivalent).
+                      </span>
+                    </div>
+                    <span className="bg-amber-600 text-white px-2.5 py-0.5 rounded-full text-[9px] font-black tracking-wider uppercase shrink-0">
+                      RR K Active
+                    </span>
+                  </div>
+                )}
 
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                   {/* Parent Teams (Level 1) Card */}

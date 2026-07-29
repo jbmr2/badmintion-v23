@@ -613,7 +613,8 @@ async function startServer() {
 
         // 4. Get Matches
         const matchesSnap = await getDocs(collection(db, `tournaments/${tournamentId}/matches`));
-        const matches = matchesSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+        let matches = matchesSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+        matches = enrichMatchesWithFixtures(matches, fixtures);
 
         // 5. Get Roots (Hierarchy)
         const rootsSnap = await getDocs(collection(db, `tournaments/${tournamentId}/roots`));
@@ -1825,16 +1826,66 @@ async function startServer() {
     });
   }
 
+  // Helper: Format human-readable stage label from matchType
+  function getStageLabel(matchType) {
+    const mt = (matchType || '').toLowerCase();
+    if (mt === 'semi') return 'Semi Finals';
+    if (mt === 'final') return 'Grand Final';
+    if (mt === 'quarter') return 'Quarter Finals';
+    if (mt === 'pre_quarter') return 'Pre-Quarters';
+    return 'League Match';
+  }
+
+  // Helper: Enrich match entries with corresponding fixture metadata
+  function enrichMatchesWithFixtures(matchesList, fixturesList) {
+    if (!Array.isArray(matchesList)) return [];
+    const fixtureMap = {};
+    if (Array.isArray(fixturesList)) {
+      fixturesList.forEach(f => {
+        if (f && f.id) fixtureMap[f.id] = f;
+      });
+    }
+
+    return matchesList.map(m => {
+      const f = fixtureMap[m.fixtureId] || {};
+      const matchType = f.matchType || m.matchType || 'league';
+      const stageLabel = getStageLabel(matchType);
+
+      return {
+        ...m,
+        matchType,
+        stageLabel,
+        groupName: f.groupName || m.groupName || '',
+        court: f.court || m.court || '',
+        player1Name: f.player1Name || m.player1Name || '',
+        player2Name: f.player2Name || m.player2Name || '',
+        player1Id: f.player1Id || m.player1Id || '',
+        player2Id: f.player2Id || m.player2Id || '',
+        isDoubles: f.isDoubles || m.isDoubles || false,
+        player1aName: f.player1aName || m.player1aName || '',
+        player1bName: f.player1bName || m.player1bName || '',
+        player2aName: f.player2aName || m.player2aName || '',
+        player2bName: f.player2bName || m.player2bName || '',
+        status: f.status || m.status || 'completed'
+      };
+    });
+  }
+
   // GET matches/scores entered in a tournament
   app.get('/api/tournaments/:tournamentId/matches', checkDb, async (req, res) => {
     try {
       const { db, fs } = req;
       const { collection, getDocs } = fs;
       const { tournamentId } = req.params;
-      const colRef = collection(db, `tournaments/${tournamentId}/matches`);
-      const snap = await getDocs(colRef);
-      const list = snap.docs.map(d => ({ id: d.id, ...d.data() }));
-      res.json(list);
+
+      const matchesSnap = await getDocs(collection(db, `tournaments/${tournamentId}/matches`));
+      let matches = matchesSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+
+      const fixturesSnap = await getDocs(collection(db, `tournaments/${tournamentId}/fixtures`));
+      const fixtures = fixturesSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+
+      matches = enrichMatchesWithFixtures(matches, fixtures);
+      res.json(matches);
     } catch (err) {
       res.status(500).json({ error: err.message });
     }
@@ -2144,7 +2195,8 @@ async function startServer() {
 
       // 5. Get Matches
       const matchesSnap = await getDocs(collection(db, `tournaments/${tournamentId}/matches`));
-      const matches = matchesSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+      let matches = matchesSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+      matches = enrichMatchesWithFixtures(matches, fixtures);
 
       // 6. Get Roots (Hierarchy)
       const rootsSnap = await getDocs(collection(db, `tournaments/${tournamentId}/roots`));

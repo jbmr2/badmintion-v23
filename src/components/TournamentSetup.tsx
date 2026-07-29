@@ -515,6 +515,7 @@ export default function TournamentSetup({
           <option>League</option>
           <option>Knockout</option>
           <option>League + Knockout</option>
+          <option>RR K (Round Robin Knockout)</option>
           <option>Round Robin A</option>
           <option>Qualify Only (Round Robin A)</option>
         </select>
