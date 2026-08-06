@@ -704,7 +704,7 @@ async function startServer() {
   });
 
   // GET Badminton tournaments consolidated
-  app.get(['/api/tournaments/badminton/consolidated', '/api/badminton/master-hierarchy'], checkDb, async (req, res) => {
+  app.get('/api/tournaments/badminton/consolidated', checkDb, async (req, res) => {
     try {
       const data = await fetchConsolidatedPayload(req.db, req.fs);
       res.json({
@@ -719,7 +719,7 @@ async function startServer() {
   });
 
   // GET Table Tennis tournaments consolidated
-  app.get(['/api/tournaments/table_tennis/consolidated', '/api/tournaments/table-tennis/consolidated', '/api/table-tennis/master-hierarchy'], checkDb, async (req, res) => {
+  app.get(['/api/tournaments/table_tennis/consolidated', '/api/tournaments/table-tennis/consolidated'], checkDb, async (req, res) => {
     try {
       const data = await fetchConsolidatedPayload(req.db, req.fs);
       res.json({
@@ -734,7 +734,7 @@ async function startServer() {
   });
 
   // GET Pickleball tournaments consolidated
-  app.get(['/api/tournaments/pickleball/consolidated', '/api/pickleball/master-hierarchy'], checkDb, async (req, res) => {
+  app.get('/api/tournaments/pickleball/consolidated', checkDb, async (req, res) => {
     try {
       const data = await fetchConsolidatedPayload(req.db, req.fs);
       res.json({
@@ -748,649 +748,699 @@ async function startServer() {
     }
   });
 
-  // GET complete calculated master hierarchy (roots + level1 + level2) across all 3 games (all tournaments)
-  app.get('/api/master-hierarchy', checkDb, async (req, res) => {
+  // Helper to calculate Master Hierarchy for a given sport (or all) and persist to Firebase Firestore
+  async function calculateMasterHierarchyForSport(db, fs, sportFilter = 'all') {
+    const { collection, getDocs, doc, setDoc } = fs;
+
+    // Normalize sport filter key
+    const sportKey = (sportFilter || 'all').toLowerCase().trim();
+    const normalizedSport = (sportKey === 'table_tennis' || sportKey === 'table-tennis') ? 'table_tennis' :
+                            (sportKey === 'pickleball' || sportKey === 'pickle') ? 'pickleball' :
+                            (sportKey === 'badminton') ? 'badminton' : 'all';
+
+    // 1. Fetch complete canonical master hierarchy structure (Roots, L1, L2)
+    let roots = [];
     try {
-      const { db, fs } = req;
-      const { collection, getDocs } = fs;
-      const now = Date.now();
+      const rootsSnap = await getDocs(collection(db, 'tournaments/_master_/roots'));
+      roots = rootsSnap.docs.map(d => ({ id: d.id, name: (d.data().name || '').trim() }));
+    } catch (err) {
+      console.error("Error fetching master roots:", err);
+    }
 
-      // Return cached calculated hierarchy if valid (TTL: 10 seconds)
-      if (masterHierarchyCalcCache.data && (now - masterHierarchyCalcCache.timestamp < 10000)) {
-        return res.json(masterHierarchyCalcCache.data);
+    let level1s = [];
+    if (roots.length > 0) {
+      const level1Promises = roots.map(async (root) => {
+        try {
+          const level1Snap = await getDocs(collection(db, `tournaments/_master_/roots/${root.id}/level1`));
+          return level1Snap.docs.map(d => ({ id: d.id, name: (d.data().name || '').trim(), rootId: root.id }));
+        } catch (e) {
+          return [];
+        }
+      });
+      const level1sArrays = await Promise.all(level1Promises);
+      level1s = level1sArrays.flat();
+    }
+
+    let level2s = [];
+    if (level1s.length > 0) {
+      const level2Promises = level1s.map(async (l1) => {
+        try {
+          const level2Snap = await getDocs(collection(db, `tournaments/_master_/roots/${l1.rootId}/level1/${l1.id}/level2`));
+          return level2Snap.docs.map(d => ({ id: d.id, name: (d.data().name || '').trim(), level1Id: l1.id, rootId: l1.rootId }));
+        } catch (e) {
+          return [];
+        }
+      });
+      const level2sArrays = await Promise.all(level2Promises);
+      level2s = level2sArrays.flat();
+    }
+
+    // 2. Fetch all consolidated tournament data
+    const consolidated = await fetchConsolidatedPayload(db, fs);
+
+    // Filter tournaments by target sport
+    let tournamentsList = consolidated.tournaments.filter(t => t.id !== '_master_' && t.id !== 'all');
+    if (normalizedSport === 'badminton') {
+      tournamentsList = consolidated.bySport.badminton || [];
+    } else if (normalizedSport === 'table_tennis') {
+      tournamentsList = consolidated.bySport.table_tennis || [];
+    } else if (normalizedSport === 'pickleball') {
+      tournamentsList = consolidated.bySport.pickleball || [];
+    }
+
+    // 3. Aggregate all matches, fixtures, tournament players, and assigned players
+    let allMatches = [];
+    let allFixtures = [];
+    let allTournamentPlayers = [];
+    let allAssignedPlayers = [];
+
+    tournamentsList.forEach(tItem => {
+      const tId = tItem.id;
+      if (tItem.matches) {
+        tItem.matches.forEach(m => {
+          allMatches.push({ ...m, tournamentId: tId });
+        });
       }
-
-      // 1. Fetch complete master structure
-      let roots = [];
-      try {
-        const rootsSnap = await getDocs(collection(db, 'tournaments/_master_/roots'));
-        roots = rootsSnap.docs.map(d => ({ id: d.id, name: (d.data().name || '').trim() }));
-      } catch (err) {
-        console.error("Error fetching master roots:", err);
+      if (tItem.fixtures) {
+        tItem.fixtures.forEach(f => {
+          allFixtures.push({ ...f, tournamentId: tId });
+        });
       }
-
-      let level1s = [];
-      if (roots.length > 0) {
-        const level1Promises = roots.map(async (root) => {
-          try {
-            const level1Snap = await getDocs(collection(db, `tournaments/_master_/roots/${root.id}/level1`));
-            return level1Snap.docs.map(d => ({ id: d.id, name: (d.data().name || '').trim(), rootId: root.id }));
-          } catch (e) {
-            return [];
+      if (tItem.players) {
+        tItem.players.forEach(p => {
+          allTournamentPlayers.push({ ...p, tournamentId: tId });
+          if (p.level2Id) {
+            allAssignedPlayers.push({ ...p, tournamentId: tId });
           }
         });
-        const level1sArrays = await Promise.all(level1Promises);
-        level1s = level1sArrays.flat();
       }
+    });
 
-      let level2s = [];
-      if (level1s.length > 0) {
-        const level2Promises = level1s.map(async (l1) => {
-          try {
-            const level2Snap = await getDocs(collection(db, `tournaments/_master_/roots/${l1.rootId}/level1/${l1.id}/level2`));
-            return level2Snap.docs.map(d => ({ id: d.id, name: (d.data().name || '').trim(), level1Id: l1.id, rootId: l1.rootId }));
-          } catch (e) {
-            return [];
-          }
-        });
-        const level2sArrays = await Promise.all(level2Promises);
-        level2s = level2sArrays.flat();
-      }
+    // Maps for stats
+    const chapterStatsMap = {};
+    const parentStatsMap = {};
+    const rootStatsMap = {};
 
-      // 2. Fetch all consolidated tournament data
-      const consolidated = await fetchConsolidatedPayload(db, fs);
-      const tournamentsList = consolidated.tournaments.filter(t => t.id !== '_master_' && t.id !== 'all');
-
-      // 3. Aggregate all matches, fixtures, tournament players, and assigned players
-      let allMatches = [];
-      let allFixtures = [];
-      let allTournamentPlayers = [];
-      let allAssignedPlayers = [];
-
-      tournamentsList.forEach(tItem => {
-        const tId = tItem.id;
-        if (tItem.matches) {
-          tItem.matches.forEach(m => {
-            allMatches.push({ ...m, tournamentId: tId });
-          });
-        }
-        if (tItem.fixtures) {
-          tItem.fixtures.forEach(f => {
-            allFixtures.push({ ...f, tournamentId: tId });
-          });
-        }
-        if (tItem.players) {
-          tItem.players.forEach(p => {
-            allTournamentPlayers.push({ ...p, tournamentId: tId });
-            if (p.level2Id) {
-              allAssignedPlayers.push({ ...p, tournamentId: tId });
-            }
-          });
-        }
-      });
-
-      // Maps for stats
-      const chapterStatsMap = {};
-      const parentStatsMap = {};
-      const rootStatsMap = {};
-
-      // Initialize with canonical master structures
-      level2s.forEach(l2 => {
-        const parent = level1s.find(l1 => l1.id === l2.level1Id);
-        const root = roots.find(r => r.id === l2.rootId);
-        
-        const rName = (root ? root.name : 'Unknown').trim();
-        const pName = (parent ? parent.name : 'Unknown').trim();
-        const cName = l2.name.trim();
-        
-        const key = `${rName}::${pName}::${cName}`.toLowerCase();
-        
-        if (!chapterStatsMap[key]) {
-          chapterStatsMap[key] = {
-            id: key, name: cName, parentName: pName, rootName: rName,
-            wins: 0, losses: 0, gamesWon: 0, gamesLost: 0, pointsScored: 0, pointsAgainst: 0, playerCount: 0, points: 0
-          };
-        }
-      });
-
-      level1s.forEach(l1 => {
-        const root = roots.find(r => r.id === l1.rootId);
-        const rName = (root ? root.name : 'Unknown').trim();
-        const pName = l1.name.trim();
-        const key = `${rName}::${pName}`.toLowerCase();
-
-        if (!parentStatsMap[key]) {
-          parentStatsMap[key] = {
-            id: key, name: pName, rootName: rName,
-            wins: 0, losses: 0, gamesWon: 0, gamesLost: 0, pointsScored: 0, pointsAgainst: 0, chapterCount: 0, points: 0
-          };
-        }
-      });
-
-      roots.forEach(r => {
-        const rName = r.name.trim();
-        const key = rName.toLowerCase();
-
-        if (!rootStatsMap[key]) {
-          rootStatsMap[key] = {
-            id: key, name: rName,
-            wins: 0, losses: 0, gamesWon: 0, gamesLost: 0, pointsScored: 0, pointsAgainst: 0, parentCount: 0, points: 0
-          };
-        }
-      });
-
-      // Helper to fetch player's Chapter, Parent and Root keys
-      const getPlayerLocation = (pId) => {
-        const p = allAssignedPlayers.find(item => item.id === pId);
-        if (!p) return null;
-        
-        const l2 = level2s.find(item => item.id === p.level2Id);
-        if (!l2) {
-          if (p.rootName && p.level1Name && p.level2Name) {
-            const rName = p.rootName.trim();
-            const pName = p.level1Name.trim();
-            const cName = p.level2Name.trim();
-            return {
-              chapterKey: `${rName}::${pName}::${cName}`.toLowerCase(),
-              parentKey: `${rName}::${pName}`.toLowerCase(),
-              rootKey: rName.toLowerCase(),
-              rName, pName, cName
-            };
-          }
-          return null;
-        }
-        
-        const parent = level1s.find(l1 => l1.id === l2.level1Id);
-        const root = roots.find(r => r.id === l2.rootId);
-
-        const rName = (root ? root.name : (p.rootName || 'Unknown')).trim();
-        const pName = (parent ? parent.name : (p.level1Name || 'Unknown')).trim();
-        const cName = l2.name.trim();
-
-        return {
-          chapterKey: `${rName}::${pName}::${cName}`.toLowerCase(),
-          parentKey: `${rName}::${pName}`.toLowerCase(),
-          rootKey: rName.toLowerCase(),
-          rName, pName, cName
+    // Initialize with canonical master structure
+    level2s.forEach(l2 => {
+      const parent = level1s.find(l1 => l1.id === l2.level1Id);
+      const root = roots.find(r => r.id === l2.rootId);
+      
+      const rName = (root ? root.name : 'Unknown').trim();
+      const pName = (parent ? parent.name : 'Unknown').trim();
+      const cName = l2.name.trim();
+      
+      const key = `${rName}::${pName}::${cName}`.toLowerCase();
+      
+      if (!chapterStatsMap[key]) {
+        chapterStatsMap[key] = {
+          id: key, name: cName, parentName: pName, rootName: rName,
+          wins: 0, losses: 0, gamesWon: 0, gamesLost: 0, pointsScored: 0, pointsAgainst: 0, playerCount: 0, points: 0
         };
-      };
+      }
+    });
 
-      const ensureChapterInit = (key, loc) => {
-        if (!chapterStatsMap[key]) {
-          chapterStatsMap[key] = {
-            id: key, name: loc.cName, parentName: loc.pName, rootName: loc.rName,
-            wins: 0, losses: 0, gamesWon: 0, gamesLost: 0, pointsScored: 0, pointsAgainst: 0, playerCount: 0, points: 0
+    level1s.forEach(l1 => {
+      const root = roots.find(r => r.id === l1.rootId);
+      const rName = (root ? root.name : 'Unknown').trim();
+      const pName = l1.name.trim();
+      const key = `${rName}::${pName}`.toLowerCase();
+
+      if (!parentStatsMap[key]) {
+        parentStatsMap[key] = {
+          id: key, name: pName, rootName: rName,
+          wins: 0, losses: 0, gamesWon: 0, gamesLost: 0, pointsScored: 0, pointsAgainst: 0, chapterCount: 0, points: 0
+        };
+      }
+    });
+
+    roots.forEach(r => {
+      const rName = r.name.trim();
+      const key = rName.toLowerCase();
+
+      if (!rootStatsMap[key]) {
+        rootStatsMap[key] = {
+          id: key, name: rName,
+          wins: 0, losses: 0, gamesWon: 0, gamesLost: 0, pointsScored: 0, pointsAgainst: 0, parentCount: 0, points: 0
+        };
+      }
+    });
+
+    // Helper to fetch player's Chapter, Parent and Root keys
+    const getPlayerLocation = (pId) => {
+      const p = allAssignedPlayers.find(item => item.id === pId);
+      if (!p) return null;
+      
+      const l2 = level2s.find(item => item.id === p.level2Id);
+      if (!l2) {
+        if (p.rootName && p.level1Name && p.level2Name) {
+          const rName = p.rootName.trim();
+          const pName = p.level1Name.trim();
+          const cName = p.level2Name.trim();
+          return {
+            chapterKey: `${rName}::${pName}::${cName}`.toLowerCase(),
+            parentKey: `${rName}::${pName}`.toLowerCase(),
+            rootKey: rName.toLowerCase(),
+            rName, pName, cName
           };
         }
+        return null;
+      }
+      
+      const parent = level1s.find(l1 => l1.id === l2.level1Id);
+      const root = roots.find(r => r.id === l2.rootId);
+
+      const rName = (root ? root.name : (p.rootName || 'Unknown')).trim();
+      const pName = (parent ? parent.name : (p.level1Name || 'Unknown')).trim();
+      const cName = l2.name.trim();
+
+      return {
+        chapterKey: `${rName}::${pName}::${cName}`.toLowerCase(),
+        parentKey: `${rName}::${pName}`.toLowerCase(),
+        rootKey: rName.toLowerCase(),
+        rName, pName, cName
+      };
+    };
+
+    const ensureChapterInit = (key, loc) => {
+      if (!chapterStatsMap[key] && loc) {
+        chapterStatsMap[key] = {
+          id: key, name: loc.cName, parentName: loc.pName, rootName: loc.rName,
+          wins: 0, losses: 0, gamesWon: 0, gamesLost: 0, pointsScored: 0, pointsAgainst: 0, playerCount: 0, points: 0
+        };
+      }
+    };
+
+    const ensureParentInit = (key, loc) => {
+      if (!parentStatsMap[key] && loc) {
+        parentStatsMap[key] = {
+          id: key, name: loc.pName, rootName: loc.rName,
+          wins: 0, losses: 0, gamesWon: 0, gamesLost: 0, pointsScored: 0, pointsAgainst: 0, chapterCount: 0, points: 0
+        };
+      }
+    };
+
+    const ensureRootInit = (key, loc) => {
+      if (!rootStatsMap[key] && loc) {
+        rootStatsMap[key] = {
+          id: key, name: loc.rName,
+          wins: 0, losses: 0, gamesWon: 0, gamesLost: 0, pointsScored: 0, pointsAgainst: 0, parentCount: 0, points: 0
+        };
+      }
+    };
+
+    const playersWithHierarchyBonus = new Set();
+
+    const isSpecialScoringCategory = (groupName, fixtureTournamentId) => {
+      const g = groupName || '';
+      const tId = fixtureTournamentId;
+      const tItem = tournamentsList.find(x => x.id === tId);
+      const tDoc = tItem ? tItem.tournament : null;
+      const t = tDoc?.name || '';
+      const sport = tDoc?.sport || '';
+
+      const sLower = sport.toLowerCase().trim();
+      const isCorrectSport = !sport || sLower.includes('badminton') || sLower.includes('pickle') || sLower.includes('table') || sLower.includes('tennis');
+      if (!isCorrectSport) return false;
+
+      const isTargetCategory = (str) => {
+        const norm = str
+          .toLowerCase()
+          .replace(/['’]/g, '')
+          .replace(/[^a-z0-9]/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+
+        return (
+          norm.includes('womens single') ||
+          norm.includes('women single') ||
+          norm.includes('womens doubles') ||
+          norm.includes('women doubles') ||
+          norm.includes('mixed doubles') ||
+          norm.includes('mix doubles') ||
+          norm.includes('mixed double') ||
+          norm.includes('mix double')
+        );
       };
 
-      const ensureParentInit = (key, loc) => {
-        if (!parentStatsMap[key]) {
-          parentStatsMap[key] = {
-            id: key, name: loc.pName, rootName: loc.rName,
-            wins: 0, losses: 0, gamesWon: 0, gamesLost: 0, pointsScored: 0, pointsAgainst: 0, chapterCount: 0, points: 0
-          };
+      return isTargetCategory(g) || isTargetCategory(t);
+    };
+
+    const isPlayerFemale = (pId, groupName, tournamentId) => {
+      const p = allTournamentPlayers.find(x => x.id === pId);
+      if (p?.gender?.toLowerCase() === 'female') {
+        return true;
+      }
+      const gLower = (groupName || '').toLowerCase();
+      const tItem = tournamentsList.find(x => x.id === tournamentId);
+      const tDoc = tItem ? tItem.tournament : null;
+      const tLower = (tDoc?.name || '').toLowerCase();
+
+      const matchesWomenOnly = (str) => {
+        return (str.includes('women') || str.includes('female')) && !str.includes('mixed') && !str.includes('mix ');
+      };
+
+      if (matchesWomenOnly(gLower) || matchesWomenOnly(tLower)) {
+        return true;
+      }
+      return false;
+    };
+
+    // Accumulate matches
+    allMatches.forEach(match => {
+      const fixture = allFixtures.find(f => f.id === match.fixtureId);
+      if (!fixture) return;
+
+      const team1PlayerIds = [];
+      const team2PlayerIds = [];
+
+      const isDoublesMatch = !!(fixture.isDoubles || fixture.player1aId || fixture.player1bId || fixture.player2aId || fixture.player2bId);
+      if (isDoublesMatch) {
+        if (fixture.player1aId) team1PlayerIds.push(fixture.player1aId);
+        if (fixture.player1bId) team1PlayerIds.push(fixture.player1bId);
+        if (fixture.player2aId) team2PlayerIds.push(fixture.player2aId);
+        if (fixture.player2bId) team2PlayerIds.push(fixture.player2bId);
+
+        if (team1PlayerIds.length === 0 && fixture.player1Id) team1PlayerIds.push(fixture.player1Id);
+        if (team2PlayerIds.length === 0 && fixture.player2Id) team2PlayerIds.push(fixture.player2Id);
+      } else {
+        if (fixture.player1Id) team1PlayerIds.push(fixture.player1Id);
+        if (fixture.player2Id) team2PlayerIds.push(fixture.player2Id);
+      }
+
+      const s = match.scores || {};
+
+      let belongsToFamilyOrKids = false;
+      const allMatchPlayerIds = [...team1PlayerIds, ...team2PlayerIds];
+      for (const pId of allMatchPlayerIds) {
+        const loc = getPlayerLocation(pId);
+        if (loc) {
+          const rLower = loc.rName.toLowerCase();
+          const pLower = loc.pName.toLowerCase();
+          const cLower = loc.cName.toLowerCase();
+          if (
+            rLower.includes('family') || rLower.includes('kids') || rLower.includes('kid') ||
+            pLower.includes('family') || pLower.includes('kids') || pLower.includes('kid') ||
+            cLower.includes('family') || cLower.includes('kids') || cLower.includes('kid')
+          ) {
+            belongsToFamilyOrKids = true;
+            break;
+          }
         }
-      };
+      }
 
-      const ensureRootInit = (key, loc) => {
-        if (!rootStatsMap[key]) {
-          rootStatsMap[key] = {
-            id: key, name: loc.rName,
-            wins: 0, losses: 0, gamesWon: 0, gamesLost: 0, pointsScored: 0, pointsAgainst: 0, parentCount: 0, points: 0
-          };
+      const tId = fixture.tournamentId;
+      const tItem = tournamentsList.find(x => x.id === tId);
+      const tDoc = tItem ? tItem.tournament : null;
+      const isTournamentFamilyOrKids = !!(
+        tDoc?.name?.toLowerCase().includes('family') ||
+        tDoc?.name?.toLowerCase().includes('kids') ||
+        tDoc?.name?.toLowerCase().includes('kid') ||
+        (tDoc?.categories && Array.isArray(tDoc.categories) && tDoc.categories.some(cat => 
+          cat.toLowerCase().includes('family') || cat.toLowerCase().includes('kids') || cat.toLowerCase().includes('kid')
+        ))
+      );
+
+      const isFamilyCategory = 
+        fixture.groupName?.toLowerCase().includes('family') || 
+        fixture.groupName?.toLowerCase().includes('kids') || 
+        belongsToFamilyOrKids ||
+        isTournamentFamilyOrKids;
+
+      // Get match win points based on stage
+      const stage = (fixture.matchType || 'league').toLowerCase();
+      let baseWinPoints = 5;
+      if (stage.includes('pre_quarter') || stage.includes('pre-quarter') || stage.includes('pre quarter')) baseWinPoints = 5;
+      else if (stage.includes('quarter') || stage.includes('quater')) baseWinPoints = 10;
+      else if (stage.includes('semi')) baseWinPoints = 15;
+      else if (stage.includes('final')) baseWinPoints = 25;
+
+      const isSpecial = isSpecialScoringCategory(fixture.groupName, fixture.tournamentId);
+
+      const team1WinPoints = baseWinPoints;
+      const team2WinPoints = baseWinPoints;
+
+      const team1Chapters = new Set();
+      const team1Parents = new Set();
+      const team1Roots = new Set();
+
+      team1PlayerIds.forEach(pId => {
+        const loc = getPlayerLocation(pId);
+        if (loc) {
+          if (loc.chapterKey) team1Chapters.add(loc.chapterKey);
+          if (loc.parentKey) team1Parents.add(loc.parentKey);
+          if (loc.rootKey) team1Roots.add(loc.rootKey);
         }
-      };
+      });
 
-      const playersWithHierarchyBonus = new Set();
+      const team2Chapters = new Set();
+      const team2Parents = new Set();
+      const team2Roots = new Set();
 
-      const isSpecialScoringCategory = (groupName, fixtureTournamentId) => {
-        const g = groupName || '';
-        const tId = fixtureTournamentId;
+      team2PlayerIds.forEach(pId => {
+        const loc = getPlayerLocation(pId);
+        if (loc) {
+          if (loc.chapterKey) team2Chapters.add(loc.chapterKey);
+          if (loc.parentKey) team2Parents.add(loc.parentKey);
+          if (loc.rootKey) team2Roots.add(loc.rootKey);
+        }
+      });
+
+      // Update Team 1 Chapter, Parent and Root Stats
+      team1Chapters.forEach(chKey => {
+        const loc = getPlayerLocation(team1PlayerIds[0]);
+        ensureChapterInit(chKey, loc);
+        if (match.winner === 'player1') {
+          chapterStatsMap[chKey].wins++;
+          chapterStatsMap[chKey].points += isFamilyCategory ? 0 : team1WinPoints;
+        } else if (match.winner === 'player2') {
+          chapterStatsMap[chKey].losses++;
+        }
+        chapterStatsMap[chKey].gamesWon += Number(match.p1Games || 0);
+        chapterStatsMap[chKey].gamesLost += Number(match.p2Games || 0);
+        chapterStatsMap[chKey].pointsScored += Number(s.p1g1 || 0) + Number(s.p1g2 || 0) + Number(s.p1g3 || 0);
+        chapterStatsMap[chKey].pointsAgainst += Number(s.p2g1 || 0) + Number(s.p2g2 || 0) + Number(s.p2g3 || 0);
+      });
+
+      team1Parents.forEach(pKey => {
+        const loc = getPlayerLocation(team1PlayerIds[0]);
+        ensureParentInit(pKey, loc);
+        if (match.winner === 'player1') {
+          parentStatsMap[pKey].wins++;
+          parentStatsMap[pKey].points += isFamilyCategory ? 0 : team1WinPoints;
+        } else if (match.winner === 'player2') {
+          parentStatsMap[pKey].losses++;
+        }
+        parentStatsMap[pKey].gamesWon += Number(match.p1Games || 0);
+        parentStatsMap[pKey].gamesLost += Number(match.p2Games || 0);
+        parentStatsMap[pKey].pointsScored += Number(s.p1g1 || 0) + Number(s.p1g2 || 0) + Number(s.p1g3 || 0);
+        parentStatsMap[pKey].pointsAgainst += Number(s.p2g1 || 0) + Number(s.p2g2 || 0) + Number(s.p2g3 || 0);
+      });
+
+      team1Roots.forEach(rKey => {
+        const loc = getPlayerLocation(team1PlayerIds[0]);
+        ensureRootInit(rKey, loc);
+        if (match.winner === 'player1') {
+          rootStatsMap[rKey].wins++;
+          rootStatsMap[rKey].points += isFamilyCategory ? 0 : team1WinPoints;
+        } else if (match.winner === 'player2') {
+          rootStatsMap[rKey].losses++;
+        }
+        rootStatsMap[rKey].gamesWon += Number(match.p1Games || 0);
+        rootStatsMap[rKey].gamesLost += Number(match.p2Games || 0);
+        rootStatsMap[rKey].pointsScored += Number(s.p1g1 || 0) + Number(s.p1g2 || 0) + Number(s.p1g3 || 0);
+        rootStatsMap[rKey].pointsAgainst += Number(s.p2g1 || 0) + Number(s.p2g2 || 0) + Number(s.p2g3 || 0);
+      });
+
+      // Update Team 2 Chapter, Parent and Root Stats
+      team2Chapters.forEach(chKey => {
+        const loc = getPlayerLocation(team2PlayerIds[0]);
+        ensureChapterInit(chKey, loc);
+        if (match.winner === 'player2') {
+          chapterStatsMap[chKey].wins++;
+          chapterStatsMap[chKey].points += isFamilyCategory ? 0 : team2WinPoints;
+        } else if (match.winner === 'player1') {
+          chapterStatsMap[chKey].losses++;
+        }
+        chapterStatsMap[chKey].gamesWon += Number(match.p2Games || 0);
+        chapterStatsMap[chKey].gamesLost += Number(match.p1Games || 0);
+        chapterStatsMap[chKey].pointsScored += Number(s.p2g1 || 0) + Number(s.p2g2 || 0) + Number(s.p2g3 || 0);
+        chapterStatsMap[chKey].pointsAgainst += Number(s.p1g1 || 0) + Number(s.p1g2 || 0) + Number(s.p1g3 || 0);
+      });
+
+      team2Parents.forEach(pKey => {
+        const loc = getPlayerLocation(team2PlayerIds[0]);
+        ensureParentInit(pKey, loc);
+        if (match.winner === 'player2') {
+          parentStatsMap[pKey].wins++;
+          parentStatsMap[pKey].points += isFamilyCategory ? 0 : team2WinPoints;
+        } else if (match.winner === 'player1') {
+          parentStatsMap[pKey].losses++;
+        }
+        parentStatsMap[pKey].gamesWon += Number(match.p2Games || 0);
+        parentStatsMap[pKey].gamesLost += Number(match.p1Games || 0);
+        parentStatsMap[pKey].pointsScored += Number(s.p2g1 || 0) + Number(s.p2g2 || 0) + Number(s.p2g3 || 0);
+        parentStatsMap[pKey].pointsAgainst += Number(s.p1g1 || 0) + Number(s.p1g2 || 0) + Number(s.p1g3 || 0);
+      });
+
+      team2Roots.forEach(rKey => {
+        const loc = getPlayerLocation(team2PlayerIds[0]);
+        ensureRootInit(rKey, loc);
+        if (match.winner === 'player2') {
+          rootStatsMap[rKey].wins++;
+          rootStatsMap[rKey].points += isFamilyCategory ? 0 : team2WinPoints;
+        } else if (match.winner === 'player1') {
+          rootStatsMap[rKey].losses++;
+        }
+        rootStatsMap[rKey].gamesWon += Number(match.p2Games || 0);
+        rootStatsMap[rKey].gamesLost += Number(match.p1Games || 0);
+        rootStatsMap[rKey].pointsScored += Number(s.p2g1 || 0) + Number(s.p2g2 || 0) + Number(s.p2g3 || 0);
+        rootStatsMap[rKey].pointsAgainst += Number(s.p1g1 || 0) + Number(s.p1g2 || 0) + Number(s.p1g3 || 0);
+      });
+
+      // Female bonus
+      if (!isFamilyCategory && isSpecial) {
+        const gLower = (fixture.groupName || '').toLowerCase();
         const tItem = tournamentsList.find(x => x.id === tId);
-        const tDoc = tItem ? tItem.tournament : null;
-        const t = tDoc?.name || '';
-        const sport = tDoc?.sport || '';
-
-        const sLower = sport.toLowerCase().trim();
-        const isCorrectSport = !sport || sLower.includes('badminton') || sLower.includes('pickle') || sLower.includes('table') || sLower.includes('tennis');
-        if (!isCorrectSport) return false;
-
-        const isTargetCategory = (str) => {
-          const norm = str
-            .toLowerCase()
-            .replace(/['’]/g, '')
-            .replace(/[^a-z0-9]/g, ' ')
-            .replace(/\s+/g, ' ')
-            .trim();
-
-          return (
-            norm.includes('womens single') ||
-            norm.includes('women single') ||
-            norm.includes('womens doubles') ||
-            norm.includes('women doubles') ||
-            norm.includes('mixed doubles') ||
-            norm.includes('mix doubles') ||
-            norm.includes('mixed double') ||
-            norm.includes('mix double')
-          );
-        };
-
-        return isTargetCategory(g) || isTargetCategory(t);
-      };
-
-      const isPlayerFemale = (pId, groupName, tournamentId) => {
-        const p = allTournamentPlayers.find(x => x.id === pId);
-        if (p?.gender?.toLowerCase() === 'female') {
-          return true;
-        }
-        const gLower = (groupName || '').toLowerCase();
-        const tItem = tournamentsList.find(x => x.id === tournamentId);
         const tDoc = tItem ? tItem.tournament : null;
         const tLower = (tDoc?.name || '').toLowerCase();
+        const isMixed = gLower.includes('mixed') || gLower.includes('mix ') || gLower.includes('mix_') ||
+                        tLower.includes('mixed') || tLower.includes('mix ');
 
-        const matchesWomenOnly = (str) => {
-          return (str.includes('women') || str.includes('female')) && !str.includes('mixed') && !str.includes('mix ');
-        };
+        if (isMixed) {
+          let femalePlayerId1 = team1PlayerIds.find(pId => {
+            const p = allTournamentPlayers.find(x => x.id === pId);
+            return p?.gender?.toLowerCase() === 'female';
+          });
+          if (!femalePlayerId1 && team1PlayerIds.length > 0) {
+            femalePlayerId1 = team1PlayerIds[0];
+          }
+          if (femalePlayerId1) {
+            const bonusKey = `${tId}::${femalePlayerId1}`;
+            if (!playersWithHierarchyBonus.has(bonusKey)) {
+              playersWithHierarchyBonus.add(bonusKey);
+              const loc = getPlayerLocation(femalePlayerId1);
+              if (loc) {
+                if (loc.chapterKey) { ensureChapterInit(loc.chapterKey, loc); chapterStatsMap[loc.chapterKey].points += 5; }
+                if (loc.parentKey) { ensureParentInit(loc.parentKey, loc); parentStatsMap[loc.parentKey].points += 5; }
+                if (loc.rootKey) { ensureRootInit(loc.rootKey, loc); rootStatsMap[loc.rootKey].points += 5; }
+              }
+            }
+          }
 
-        if (matchesWomenOnly(gLower) || matchesWomenOnly(tLower)) {
-          return true;
-        }
-        return false;
-      };
-
-      // Accumulate matches
-      allMatches.forEach(match => {
-        const fixture = allFixtures.find(f => f.id === match.fixtureId);
-        if (!fixture) return;
-
-        const team1PlayerIds = [];
-        const team2PlayerIds = [];
-
-        const isDoublesMatch = !!(fixture.isDoubles || fixture.player1aId || fixture.player1bId || fixture.player2aId || fixture.player2bId);
-        if (isDoublesMatch) {
-          if (fixture.player1aId) team1PlayerIds.push(fixture.player1aId);
-          if (fixture.player1bId) team1PlayerIds.push(fixture.player1bId);
-          if (fixture.player2aId) team2PlayerIds.push(fixture.player2aId);
-          if (fixture.player2bId) team2PlayerIds.push(fixture.player2bId);
-
-          if (team1PlayerIds.length === 0 && fixture.player1Id) team1PlayerIds.push(fixture.player1Id);
-          if (team2PlayerIds.length === 0 && fixture.player2Id) team2PlayerIds.push(fixture.player2Id);
+          let femalePlayerId2 = team2PlayerIds.find(pId => {
+            const p = allTournamentPlayers.find(x => x.id === pId);
+            return p?.gender?.toLowerCase() === 'female';
+          });
+          if (!femalePlayerId2 && team2PlayerIds.length > 0) {
+            femalePlayerId2 = team2PlayerIds[0];
+          }
+          if (femalePlayerId2) {
+            const bonusKey = `${tId}::${femalePlayerId2}`;
+            if (!playersWithHierarchyBonus.has(bonusKey)) {
+              playersWithHierarchyBonus.add(bonusKey);
+              const loc = getPlayerLocation(femalePlayerId2);
+              if (loc) {
+                if (loc.chapterKey) { ensureChapterInit(loc.chapterKey, loc); chapterStatsMap[loc.chapterKey].points += 5; }
+                if (loc.parentKey) { ensureParentInit(loc.parentKey, loc); parentStatsMap[loc.parentKey].points += 5; }
+                if (loc.rootKey) { ensureRootInit(loc.rootKey, loc); rootStatsMap[loc.rootKey].points += 5; }
+              }
+            }
+          }
         } else {
-          if (fixture.player1Id) team1PlayerIds.push(fixture.player1Id);
-          if (fixture.player2Id) team2PlayerIds.push(fixture.player2Id);
-        }
-
-        const s = match.scores || {};
-
-        let belongsToFamilyOrKids = false;
-        const allMatchPlayerIds = [...team1PlayerIds, ...team2PlayerIds];
-        for (const pId of allMatchPlayerIds) {
-          const loc = getPlayerLocation(pId);
-          if (loc) {
-            const rLower = loc.rName.toLowerCase();
-            const pLower = loc.pName.toLowerCase();
-            const cLower = loc.cName.toLowerCase();
-            if (
-              rLower.includes('family') || rLower.includes('kids') || rLower.includes('kid') ||
-              pLower.includes('family') || pLower.includes('kids') || pLower.includes('kid') ||
-              cLower.includes('family') || cLower.includes('kids') || cLower.includes('kid')
-            ) {
-              belongsToFamilyOrKids = true;
-              break;
-            }
-          }
-        }
-
-        const tId = fixture.tournamentId;
-        const tItem = tournamentsList.find(x => x.id === tId);
-        const tDoc = tItem ? tItem.tournament : null;
-        const isTournamentFamilyOrKids = !!(
-          tDoc?.name?.toLowerCase().includes('family') ||
-          tDoc?.name?.toLowerCase().includes('kids') ||
-          tDoc?.name?.toLowerCase().includes('kid') ||
-          (tDoc?.categories && Array.isArray(tDoc.categories) && tDoc.categories.some(cat => 
-            cat.toLowerCase().includes('family') || cat.toLowerCase().includes('kids') || cat.toLowerCase().includes('kid')
-          ))
-        );
-
-        const isFamilyCategory = 
-          fixture.groupName?.toLowerCase().includes('family') || 
-          fixture.groupName?.toLowerCase().includes('kids') || 
-          belongsToFamilyOrKids ||
-          isTournamentFamilyOrKids;
-
-        // Get match win points based on stage
-        const stage = (fixture.matchType || 'league').toLowerCase();
-        let baseWinPoints = 5;
-        if (stage.includes('pre_quarter') || stage.includes('pre-quarter') || stage.includes('pre quarter')) baseWinPoints = 5;
-        else if (stage.includes('quarter') || stage.includes('quater')) baseWinPoints = 10;
-        else if (stage.includes('semi')) baseWinPoints = 15;
-        else if (stage.includes('final')) baseWinPoints = 25;
-
-        const isSpecial = isSpecialScoringCategory(fixture.groupName, fixture.tournamentId);
-
-        const team1WinPoints = baseWinPoints;
-        const team2WinPoints = baseWinPoints;
-
-        const team1Chapters = new Set();
-        const team1Parents = new Set();
-        const team1Roots = new Set();
-
-        team1PlayerIds.forEach(pId => {
-          const loc = getPlayerLocation(pId);
-          if (loc) {
-            if (loc.chapterKey) team1Chapters.add(loc.chapterKey);
-            if (loc.parentKey) team1Parents.add(loc.parentKey);
-            if (loc.rootKey) team1Roots.add(loc.rootKey);
-          }
-        });
-
-        const team2Chapters = new Set();
-        const team2Parents = new Set();
-        const team2Roots = new Set();
-
-        team2PlayerIds.forEach(pId => {
-          const loc = getPlayerLocation(pId);
-          if (loc) {
-            if (loc.chapterKey) team2Chapters.add(loc.chapterKey);
-            if (loc.parentKey) team2Parents.add(loc.parentKey);
-            if (loc.rootKey) team2Roots.add(loc.rootKey);
-          }
-        });
-
-        // Update Team 1 Chapter, Parent and Root Stats
-        team1Chapters.forEach(chKey => {
-          const loc = getPlayerLocation(team1PlayerIds[0]);
-          ensureChapterInit(chKey, loc);
-          if (match.winner === 'player1') {
-            chapterStatsMap[chKey].wins++;
-            chapterStatsMap[chKey].points += isFamilyCategory ? 0 : team1WinPoints;
-          } else if (match.winner === 'player2') {
-            chapterStatsMap[chKey].losses++;
-          }
-          chapterStatsMap[chKey].gamesWon += Number(match.p1Games || 0);
-          chapterStatsMap[chKey].gamesLost += Number(match.p2Games || 0);
-          chapterStatsMap[chKey].pointsScored += Number(s.p1g1 || 0) + Number(s.p1g2 || 0) + Number(s.p1g3 || 0);
-          chapterStatsMap[chKey].pointsAgainst += Number(s.p2g1 || 0) + Number(s.p2g2 || 0) + Number(s.p2g3 || 0);
-        });
-
-        team1Parents.forEach(pKey => {
-          const loc = getPlayerLocation(team1PlayerIds[0]);
-          ensureParentInit(pKey, loc);
-          if (match.winner === 'player1') {
-            parentStatsMap[pKey].wins++;
-            parentStatsMap[pKey].points += isFamilyCategory ? 0 : team1WinPoints;
-          } else if (match.winner === 'player2') {
-            parentStatsMap[pKey].losses++;
-          }
-          parentStatsMap[pKey].gamesWon += Number(match.p1Games || 0);
-          parentStatsMap[pKey].gamesLost += Number(match.p2Games || 0);
-          parentStatsMap[pKey].pointsScored += Number(s.p1g1 || 0) + Number(s.p1g2 || 0) + Number(s.p1g3 || 0);
-          parentStatsMap[pKey].pointsAgainst += Number(s.p2g1 || 0) + Number(s.p2g2 || 0) + Number(s.p2g3 || 0);
-        });
-
-        team1Roots.forEach(rKey => {
-          const loc = getPlayerLocation(team1PlayerIds[0]);
-          ensureRootInit(rKey, loc);
-          if (match.winner === 'player1') {
-            rootStatsMap[rKey].wins++;
-            rootStatsMap[rKey].points += isFamilyCategory ? 0 : team1WinPoints;
-          } else if (match.winner === 'player2') {
-            rootStatsMap[rKey].losses++;
-          }
-          rootStatsMap[rKey].gamesWon += Number(match.p1Games || 0);
-          rootStatsMap[rKey].gamesLost += Number(match.p2Games || 0);
-          rootStatsMap[rKey].pointsScored += Number(s.p1g1 || 0) + Number(s.p1g2 || 0) + Number(s.p1g3 || 0);
-          rootStatsMap[rKey].pointsAgainst += Number(s.p2g1 || 0) + Number(s.p2g2 || 0) + Number(s.p2g3 || 0);
-        });
-
-        // Update Team 2 Chapter, Parent and Root Stats
-        team2Chapters.forEach(chKey => {
-          const loc = getPlayerLocation(team2PlayerIds[0]);
-          ensureChapterInit(chKey, loc);
-          if (match.winner === 'player2') {
-            chapterStatsMap[chKey].wins++;
-            chapterStatsMap[chKey].points += isFamilyCategory ? 0 : team2WinPoints;
-          } else if (match.winner === 'player1') {
-            chapterStatsMap[chKey].losses++;
-          }
-          chapterStatsMap[chKey].gamesWon += Number(match.p2Games || 0);
-          chapterStatsMap[chKey].gamesLost += Number(match.p1Games || 0);
-          chapterStatsMap[chKey].pointsScored += Number(s.p2g1 || 0) + Number(s.p2g2 || 0) + Number(s.p2g3 || 0);
-          chapterStatsMap[chKey].pointsAgainst += Number(s.p1g1 || 0) + Number(s.p1g2 || 0) + Number(s.p1g3 || 0);
-        });
-
-        team2Parents.forEach(pKey => {
-          const loc = getPlayerLocation(team2PlayerIds[0]);
-          ensureParentInit(pKey, loc);
-          if (match.winner === 'player2') {
-            parentStatsMap[pKey].wins++;
-            parentStatsMap[pKey].points += isFamilyCategory ? 0 : team2WinPoints;
-          } else if (match.winner === 'player1') {
-            parentStatsMap[pKey].losses++;
-          }
-          parentStatsMap[pKey].gamesWon += Number(match.p2Games || 0);
-          parentStatsMap[pKey].gamesLost += Number(match.p1Games || 0);
-          parentStatsMap[pKey].pointsScored += Number(s.p2g1 || 0) + Number(s.p2g2 || 0) + Number(s.p2g3 || 0);
-          parentStatsMap[pKey].pointsAgainst += Number(s.p1g1 || 0) + Number(s.p1g2 || 0) + Number(s.p1g3 || 0);
-        });
-
-        team2Roots.forEach(rKey => {
-          const loc = getPlayerLocation(team2PlayerIds[0]);
-          ensureRootInit(rKey, loc);
-          if (match.winner === 'player2') {
-            rootStatsMap[rKey].wins++;
-            rootStatsMap[rKey].points += isFamilyCategory ? 0 : team2WinPoints;
-          } else if (match.winner === 'player1') {
-            rootStatsMap[rKey].losses++;
-          }
-          rootStatsMap[rKey].gamesWon += Number(match.p2Games || 0);
-          rootStatsMap[rKey].gamesLost += Number(match.p1Games || 0);
-          rootStatsMap[rKey].pointsScored += Number(s.p2g1 || 0) + Number(s.p2g2 || 0) + Number(s.p2g3 || 0);
-          rootStatsMap[rKey].pointsAgainst += Number(s.p1g1 || 0) + Number(s.p1g2 || 0) + Number(s.p1g3 || 0);
-        });
-
-        // Award female player bonus points (+5 points flat for 1st match played) to chapter/parent/root
-        if (!isFamilyCategory && isSpecial) {
-          const gLower = (fixture.groupName || '').toLowerCase();
-          const tItem = tournamentsList.find(x => x.id === tId);
-          const tDoc = tItem ? tItem.tournament : null;
-          const tLower = (tDoc?.name || '').toLowerCase();
-          const isMixed = gLower.includes('mixed') || gLower.includes('mix ') || gLower.includes('mix_') ||
-                          tLower.includes('mixed') || tLower.includes('mix ');
-
-          if (isMixed) {
-            // Team 1
-            let femalePlayerId1 = team1PlayerIds.find(pId => {
-              const p = allTournamentPlayers.find(x => x.id === pId);
-              return p?.gender?.toLowerCase() === 'female';
-            });
-            if (!femalePlayerId1 && team1PlayerIds.length > 0) {
-              femalePlayerId1 = team1PlayerIds[0];
-            }
-            if (femalePlayerId1) {
-              const bonusKey = `${tId}::${femalePlayerId1}`;
+          team1PlayerIds.forEach(pId => {
+            if (isPlayerFemale(pId, fixture.groupName, tId)) {
+              const bonusKey = `${tId}::${pId}`;
               if (!playersWithHierarchyBonus.has(bonusKey)) {
                 playersWithHierarchyBonus.add(bonusKey);
-                const loc = getPlayerLocation(femalePlayerId1);
+                const loc = getPlayerLocation(pId);
                 if (loc) {
-                  if (loc.chapterKey) {
-                    ensureChapterInit(loc.chapterKey, loc);
-                    chapterStatsMap[loc.chapterKey].points += 5;
-                  }
-                  if (loc.parentKey) {
-                    ensureParentInit(loc.parentKey, loc);
-                    parentStatsMap[loc.parentKey].points += 5;
-                  }
-                  if (loc.rootKey) {
-                    ensureRootInit(loc.rootKey, loc);
-                    rootStatsMap[loc.rootKey].points += 5;
-                  }
+                  if (loc.chapterKey) { ensureChapterInit(loc.chapterKey, loc); chapterStatsMap[loc.chapterKey].points += 5; }
+                  if (loc.parentKey) { ensureParentInit(loc.parentKey, loc); parentStatsMap[loc.parentKey].points += 5; }
+                  if (loc.rootKey) { ensureRootInit(loc.rootKey, loc); rootStatsMap[loc.rootKey].points += 5; }
                 }
               }
             }
+          });
 
-            // Team 2
-            let femalePlayerId2 = team2PlayerIds.find(pId => {
-              const p = allTournamentPlayers.find(x => x.id === pId);
-              return p?.gender?.toLowerCase() === 'female';
-            });
-            if (!femalePlayerId2 && team2PlayerIds.length > 0) {
-              femalePlayerId2 = team2PlayerIds[0];
-            }
-            if (femalePlayerId2) {
-              const bonusKey = `${tId}::${femalePlayerId2}`;
+          team2PlayerIds.forEach(pId => {
+            if (isPlayerFemale(pId, fixture.groupName, tId)) {
+              const bonusKey = `${tId}::${pId}`;
               if (!playersWithHierarchyBonus.has(bonusKey)) {
                 playersWithHierarchyBonus.add(bonusKey);
-                const loc = getPlayerLocation(femalePlayerId2);
+                const loc = getPlayerLocation(pId);
                 if (loc) {
-                  if (loc.chapterKey) {
-                    ensureChapterInit(loc.chapterKey, loc);
-                    chapterStatsMap[loc.chapterKey].points += 5;
-                  }
-                  if (loc.parentKey) {
-                    ensureParentInit(loc.parentKey, loc);
-                    parentStatsMap[loc.parentKey].points += 5;
-                  }
-                  if (loc.rootKey) {
-                    ensureRootInit(loc.rootKey, loc);
-                    rootStatsMap[loc.rootKey].points += 5;
-                  }
+                  if (loc.chapterKey) { ensureChapterInit(loc.chapterKey, loc); chapterStatsMap[loc.chapterKey].points += 5; }
+                  if (loc.parentKey) { ensureParentInit(loc.parentKey, loc); parentStatsMap[loc.parentKey].points += 5; }
+                  if (loc.rootKey) { ensureRootInit(loc.rootKey, loc); rootStatsMap[loc.rootKey].points += 5; }
                 }
               }
             }
-          } else {
-            // Standard women category where all female players get the bonus
-            team1PlayerIds.forEach(pId => {
-              if (isPlayerFemale(pId, fixture.groupName, tId)) {
-                const bonusKey = `${tId}::${pId}`;
-                if (!playersWithHierarchyBonus.has(bonusKey)) {
-                  playersWithHierarchyBonus.add(bonusKey);
-                  const loc = getPlayerLocation(pId);
-                  if (loc) {
-                    if (loc.chapterKey) {
-                      ensureChapterInit(loc.chapterKey, loc);
-                      chapterStatsMap[loc.chapterKey].points += 5;
-                    }
-                    if (loc.parentKey) {
-                      ensureParentInit(loc.parentKey, loc);
-                      parentStatsMap[loc.parentKey].points += 5;
-                    }
-                    if (loc.rootKey) {
-                      ensureRootInit(loc.rootKey, loc);
-                      rootStatsMap[loc.rootKey].points += 5;
-                    }
-                  }
-                }
-              }
-            });
+          });
+        }
+      }
+    });
 
-            team2PlayerIds.forEach(pId => {
-              if (isPlayerFemale(pId, fixture.groupName, tId)) {
-                const bonusKey = `${tId}::${pId}`;
-                if (!playersWithHierarchyBonus.has(bonusKey)) {
-                  playersWithHierarchyBonus.add(bonusKey);
-                  const loc = getPlayerLocation(pId);
-                  if (loc) {
-                    if (loc.chapterKey) {
-                      ensureChapterInit(loc.chapterKey, loc);
-                      chapterStatsMap[loc.chapterKey].points += 5;
-                    }
-                    if (loc.parentKey) {
-                      ensureParentInit(loc.parentKey, loc);
-                      parentStatsMap[loc.parentKey].points += 5;
-                    }
-                    if (loc.rootKey) {
-                      ensureRootInit(loc.rootKey, loc);
-                      rootStatsMap[loc.rootKey].points += 5;
-                    }
-                  }
-                }
-              }
+    // Calculate player counts
+    const chapterPlayersSet = {};
+    allAssignedPlayers.forEach(p => {
+      const loc = getPlayerLocation(p.id);
+      if (loc && loc.chapterKey) {
+        if (!chapterPlayersSet[loc.chapterKey]) {
+          chapterPlayersSet[loc.chapterKey] = new Set();
+        }
+        chapterPlayersSet[loc.chapterKey].add(p.id);
+      }
+    });
+
+    Object.keys(chapterStatsMap).forEach(key => {
+      chapterStatsMap[key].playerCount = chapterPlayersSet[key] ? chapterPlayersSet[key].size : 0;
+    });
+
+    // Calculate chapter counts per parent
+    const parentChaptersSet = {};
+    Object.keys(chapterStatsMap).forEach(chKey => {
+      const ch = chapterStatsMap[chKey];
+      const pKey = `${ch.rootName}::${ch.parentName}`.toLowerCase();
+      if (!parentChaptersSet[pKey]) {
+        parentChaptersSet[pKey] = new Set();
+      }
+      parentChaptersSet[pKey].add(chKey);
+    });
+
+    Object.keys(parentStatsMap).forEach(key => {
+      parentStatsMap[key].chapterCount = parentChaptersSet[key] ? parentChaptersSet[key].size : 0;
+    });
+
+    // Calculate parent counts per root
+    const rootParentsSet = {};
+    Object.keys(parentStatsMap).forEach(pKey => {
+      const p = parentStatsMap[pKey];
+      const rKey = p.rootName.toLowerCase();
+      if (!rootParentsSet[rKey]) {
+        rootParentsSet[rKey] = new Set();
+      }
+      rootParentsSet[rKey].add(pKey);
+    });
+
+    Object.keys(rootStatsMap).forEach(key => {
+      rootStatsMap[key].parentCount = rootParentsSet[key] ? rootParentsSet[key].size : 0;
+    });
+
+    // Sort lists
+    const sortStatsList = (list) => {
+      return [...list].sort((a, b) => {
+        if (b.points !== a.points) return b.points - a.points;
+        if (b.wins !== a.wins) return b.wins - a.wins;
+
+        const aGD = a.gamesWon - a.gamesLost;
+        const bGD = b.gamesWon - b.gamesLost;
+        if (bGD !== aGD) return bGD - aGD;
+
+        const aPD = a.pointsScored - a.pointsAgainst;
+        const bPD = b.pointsScored - b.pointsAgainst;
+        if (bPD !== aPD) return bPD - aPD;
+
+        return a.name.localeCompare(b.name);
+      });
+    };
+
+    const finalPayload = {
+      sport: normalizedSport,
+      timestamp: new Date().toISOString(),
+      storedInFirebase: true,
+      totalTournaments: tournamentsList.length,
+      roots: sortStatsList(Object.values(rootStatsMap)),
+      parents: sortStatsList(Object.values(parentStatsMap)),
+      chapters: sortStatsList(Object.values(chapterStatsMap))
+    };
+
+    // STORE DIRECTLY IN FIREBASE FIRESTORE
+    try {
+      const docRef = doc(db, 'tournaments/_master_/hierarchy_cache', normalizedSport);
+      await setDoc(docRef, finalPayload, { merge: true });
+      console.log(`Saved master hierarchy for '${normalizedSport}' to Firebase Firestore successfully!`);
+    } catch (err) {
+      console.error(`Error writing master hierarchy for '${normalizedSport}' to Firestore:`, err);
+    }
+
+    return finalPayload;
+  }
+
+  // Helper function to serve cached or newly calculated master hierarchy from Firebase
+  async function handleGetSportHierarchy(req, res, sportKey) {
+    try {
+      const { db, fs } = req;
+      const { doc, getDoc } = fs;
+      const forceRecalc = req.query.force === 'true' || req.query.recalculate === 'true';
+
+      const sportLower = (sportKey || 'all').toLowerCase().trim();
+      const normalizedSport = (sportLower === 'table_tennis' || sportLower === 'table-tennis') ? 'table_tennis' :
+                              (sportLower === 'pickleball' || sportLower === 'pickle') ? 'pickleball' :
+                              (sportLower === 'badminton') ? 'badminton' : 'all';
+
+      if (!forceRecalc) {
+        try {
+          const cacheDocRef = doc(db, 'tournaments/_master_/hierarchy_cache', normalizedSport);
+          const cacheSnap = await getDoc(cacheDocRef);
+          if (cacheSnap.exists()) {
+            const data = cacheSnap.data();
+            return res.json({
+              ...data,
+              fromFirebaseCache: true
             });
           }
+        } catch (cacheErr) {
+          console.warn(`Firestore hierarchy read failed for '${normalizedSport}', computing live:`, cacheErr.message);
         }
+      }
+
+      // If not cached or force requested, calculate and persist to Firebase Firestore
+      const calculatedData = await calculateMasterHierarchyForSport(db, fs, normalizedSport);
+      res.json({
+        ...calculatedData,
+        fromFirebaseCache: false
       });
+    } catch (err) {
+      res.status(500).json({ error: err.message });
+    }
+  }
 
-      // Calculate player counts
-      const chapterPlayersSet = {};
-      allAssignedPlayers.forEach(p => {
-        const loc = getPlayerLocation(p.id);
-        if (loc && loc.chapterKey) {
-          if (!chapterPlayersSet[loc.chapterKey]) {
-            chapterPlayersSet[loc.chapterKey] = new Set();
-          }
-          chapterPlayersSet[loc.chapterKey].add(p.id);
-        }
-      });
+  // 1. GET Badminton Master Hierarchy API
+  app.get('/api/badminton/master-hierarchy', checkDb, (req, res) => {
+    handleGetSportHierarchy(req, res, 'badminton');
+  });
 
-      Object.keys(chapterStatsMap).forEach(key => {
-        chapterStatsMap[key].playerCount = chapterPlayersSet[key] ? chapterPlayersSet[key].size : 0;
-      });
+  // 2. GET Table Tennis Master Hierarchy API
+  app.get(['/api/table-tennis/master-hierarchy', '/api/table_tennis/master-hierarchy'], checkDb, (req, res) => {
+    handleGetSportHierarchy(req, res, 'table_tennis');
+  });
 
-      // Calculate chapter counts per parent
-      const parentChaptersSet = {};
-      Object.keys(chapterStatsMap).forEach(chKey => {
-        const ch = chapterStatsMap[chKey];
-        const pKey = `${ch.rootName}::${ch.parentName}`.toLowerCase();
-        if (!parentChaptersSet[pKey]) {
-          parentChaptersSet[pKey] = new Set();
-        }
-        parentChaptersSet[pKey].add(chKey);
-      });
+  // 3. GET Pickleball Master Hierarchy API
+  app.get('/api/pickleball/master-hierarchy', checkDb, (req, res) => {
+    handleGetSportHierarchy(req, res, 'pickleball');
+  });
 
-      Object.keys(parentStatsMap).forEach(key => {
-        parentStatsMap[key].chapterCount = parentChaptersSet[key] ? parentChaptersSet[key].size : 0;
-      });
+  // 4. GET Global Master Hierarchy API (All sports)
+  app.get('/api/master-hierarchy', checkDb, (req, res) => {
+    handleGetSportHierarchy(req, res, 'all');
+  });
 
-      // Calculate parent counts per root
-      const rootParentsSet = {};
-      Object.keys(parentStatsMap).forEach(pKey => {
-        const p = parentStatsMap[pKey];
-        const rKey = p.rootName.toLowerCase();
-        if (!rootParentsSet[rKey]) {
-          rootParentsSet[rKey] = new Set();
-        }
-        rootParentsSet[rKey].add(pKey);
-      });
-
-      Object.keys(rootStatsMap).forEach(key => {
-        rootStatsMap[key].parentCount = rootParentsSet[key] ? rootParentsSet[key].size : 0;
-      });
-
-      // Sort lists
-      const sortStatsList = (list) => {
-        return [...list].sort((a, b) => {
-          if (b.points !== a.points) return b.points - a.points;
-          if (b.wins !== a.wins) return b.wins - a.wins;
-
-          const aGD = a.gamesWon - a.gamesLost;
-          const bGD = b.gamesWon - b.gamesLost;
-          if (bGD !== aGD) return bGD - aGD;
-
-          const aPD = a.pointsScored - a.pointsAgainst;
-          const bPD = b.pointsScored - b.pointsAgainst;
-          if (bPD !== aPD) return bPD - aPD;
-
-          return a.name.localeCompare(b.name);
-        });
-      };
-
-      const finalResponse = {
+  // 5. POST endpoint to trigger explicit recalculation & store in Firebase for all sports
+  app.post('/api/master-hierarchy/recalculate', checkDb, async (req, res) => {
+    try {
+      const { db, fs } = req;
+      const sports = ['all', 'badminton', 'pickleball', 'table_tennis'];
+      const results = {};
+      for (const s of sports) {
+        results[s] = await calculateMasterHierarchyForSport(db, fs, s);
+      }
+      res.json({
+        success: true,
+        message: 'Successfully auto-calculated and stored Master Hierarchy points for Badminton, Pickleball, Table Tennis, and All sports in Firebase Firestore!',
         timestamp: new Date().toISOString(),
-        roots: sortStatsList(Object.values(rootStatsMap)),
-        parents: sortStatsList(Object.values(parentStatsMap)),
-        chapters: sortStatsList(Object.values(chapterStatsMap))
-      };
-
-      // Store in cache
-      masterHierarchyCalcCache = {
-        data: finalResponse,
-        timestamp: now
-      };
-
-      res.json(finalResponse);
+        sportsUpdated: sports
+      });
     } catch (err) {
       res.status(500).json({ error: err.message });
     }
@@ -1756,9 +1806,24 @@ async function startServer() {
         }
       }
 
+      // Auto-determine effective status (if scores or walkovers are entered, treat as completed unless marked no_match)
+      const hasScoresRecorded = !!(f.isWalkover || f.finalizedAt || (f.scores && (
+        (f.scores.p1g1 || 0) > 0 || (f.scores.p2g1 || 0) > 0 ||
+        (f.scores.p1g2 || 0) > 0 || (f.scores.p2g2 || 0) > 0 ||
+        (f.scores.p1g3 || 0) > 0 || (f.scores.p2g3 || 0) > 0 ||
+        (f.scores.p1g4 || 0) > 0 || (f.scores.p2g4 || 0) > 0 ||
+        (f.scores.p1g5 || 0) > 0 || (f.scores.p2g5 || 0) > 0
+      )));
+
+      let effectiveStatus = f.status || 'pending';
+      if (effectiveStatus !== 'no_match' && (effectiveStatus === 'completed' || hasScoresRecorded)) {
+        effectiveStatus = 'completed';
+      }
+      enriched.status = effectiveStatus;
+
       // Calculate Winner Key, Name, and IDs
       let winnerKey = null;
-      if (f.status === 'completed') {
+      if (effectiveStatus === 'completed') {
         if (f.walkoverWinner) {
           winnerKey = f.walkoverWinner;
         } else if (f.scores) {

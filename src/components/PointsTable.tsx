@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { jsPDF } from 'jspdf';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { collection, query, onSnapshot, addDoc, updateDoc, doc, deleteDoc, getDocs, writeBatch, increment } from 'firebase/firestore';
@@ -20,7 +20,13 @@ import {
   Flame,
   Search,
   X,
-  Edit3
+  Edit3,
+  ChevronUp,
+  ChevronDown,
+  ArrowLeftRight,
+  GripVertical,
+  CheckCircle2,
+  Loader2
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'motion/react';
 import PlayerMatchesModal from './PlayerMatchesModal';
@@ -132,9 +138,9 @@ export default function PointsTable({
   const handleOpenBracketSetupModal = (stageKey: 'PQ' | 'QF' | 'SF' | 'FINAL', slotIndex: number, existingFixture?: any) => {
     const stageMap = {
       PQ: { name: 'Pre-Quarters', matchType: 'pre_quarter' as const, defaultPts: '15' },
-      QF: { name: 'Quarter Finals', matchType: 'quarter' as const, defaultPts: tournament?.sport === 'pickleball' ? '11' : '15' },
-      SF: { name: 'Semi Finals', matchType: 'semi' as const, defaultPts: '21' },
-      FINAL: { name: 'Grand Final', matchType: 'final' as const, defaultPts: '21' },
+      QF: { name: 'Quarter Finals', matchType: 'quarter' as const, defaultPts: '15' },
+      SF: { name: 'Semi Finals', matchType: 'semi' as const, defaultPts: tournament?.sport === 'pickleball' ? '15' : '21' },
+      FINAL: { name: 'Grand Final', matchType: 'final' as const, defaultPts: tournament?.sport === 'pickleball' ? '15' : '21' },
     };
     const config = stageMap[stageKey];
 
@@ -956,9 +962,16 @@ export default function PointsTable({
         return { key: 'player2', name: fixture.player2Name, id: fixture.player2Id };
       }
     }
+
+    // Check if match doc exists in matches array
+    const matchDoc = matches.find(m => m.fixtureId === fixture.id);
+    if (matchDoc) {
+      if (matchDoc.winner === 'player1') return { key: 'player1', name: fixture.player1Name, id: fixture.player1Id };
+      if (matchDoc.winner === 'player2') return { key: 'player2', name: fixture.player2Name, id: fixture.player2Id };
+    }
+
     if (!fixture.scores) return null;
     const s = fixture.scores;
-    const target = Number(fixture.pointsTarget) || 21;
     const isTableTennis = tournament?.sport === 'table_tennis';
     const maxSets = isTableTennis ? 5 : 3;
     
@@ -967,9 +980,9 @@ export default function PointsTable({
     for (let i = 1; i <= maxSets; i++) {
       const p1 = s[`p1g${i}`] || 0;
       const p2 = s[`p2g${i}`] || 0;
-      if (isSetFinished(p1, p2, target)) {
+      if (p1 > 0 || p2 > 0) {
         if (p1 > p2) p1Games++;
-        else p2Games++;
+        else if (p2 > p1) p2Games++;
       }
     }
     
@@ -1348,11 +1361,136 @@ export default function PointsTable({
     });
   });
 
-  // Filter fixtures by stage/matchType
-  const preQuarters = fixtures.filter(f => f.matchType === 'pre_quarter');
-  const quarters = fixtures.filter(f => f.matchType === 'quarter');
-  const semis = fixtures.filter(f => f.matchType === 'semi');
-  const finals = fixtures.filter(f => f.matchType === 'final');
+  // Drag & Drop & Swap States for Knockout Bracket
+  const [draggedBracketFixture, setDraggedBracketFixture] = useState<any | null>(null);
+  const [isBracketDraggingOverId, setIsBracketDraggingOverId] = useState<string | null>(null);
+  const [bracketSwapSuccessMsg, setBracketSwapSuccessMsg] = useState<string | null>(null);
+  const [bracketSwapModalFixture, setBracketSwapModalFixture] = useState<any | null>(null);
+  const [bracketSwapTargetId, setBracketSwapTargetId] = useState<string>('');
+  const [bracketSwapMode, setBracketSwapMode] = useState<'matchNumber' | 'players'>('matchNumber');
+  const [isBracketSwapping, setIsBracketSwapping] = useState<boolean>(false);
+
+  const handleBracketDragStart = (e: React.DragEvent, fixture: any) => {
+    if (!canEdit) {
+      e.preventDefault();
+      return;
+    }
+    setDraggedBracketFixture(fixture);
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', fixture.id);
+  };
+
+  const handleBracketDragOver = (e: React.DragEvent, fixtureId: string) => {
+    e.preventDefault();
+    if (!draggedBracketFixture || draggedBracketFixture.id === fixtureId) return;
+    setIsBracketDraggingOverId(fixtureId);
+  };
+
+  const handleBracketDragLeave = () => {
+    setIsBracketDraggingOverId(null);
+  };
+
+  const executeBracketMatchSwap = async (
+    fixtureA: any,
+    fixtureB: any,
+    mode: 'matchNumber' | 'players' = 'matchNumber'
+  ) => {
+    if (!canEdit || !fixtureA || !fixtureB || fixtureA.id === fixtureB.id) return;
+    setIsBracketSwapping(true);
+    try {
+      const refA = doc(db, `tournaments/${tournamentId}/fixtures`, fixtureA.id);
+      const refB = doc(db, `tournaments/${tournamentId}/fixtures`, fixtureB.id);
+
+      if (mode === 'matchNumber') {
+        const sorted = [...fixtures].sort((a: any, b: any) => {
+          const n1 = parseInt(a.matchNumber, 10) || 0;
+          const n2 = parseInt(b.matchNumber, 10) || 0;
+          return n1 - n2;
+        });
+
+        const idxA = sorted.findIndex((f: any) => f.id === fixtureA.id);
+        const idxB = sorted.findIndex((f: any) => f.id === fixtureB.id);
+
+        let numA = fixtureA.matchNumber;
+        let numB = fixtureB.matchNumber;
+
+        if (!numA || !numB || numA === numB) {
+          numA = String(idxA >= 0 ? idxA + 1 : 1);
+          numB = String(idxB >= 0 ? idxB + 1 : 2);
+          if (numA === numB) {
+            numB = String(parseInt(numA, 10) + 1);
+          }
+        }
+
+        await updateDoc(refA, { matchNumber: numB });
+        await updateDoc(refB, { matchNumber: numA });
+
+        setBracketSwapSuccessMsg(`Swapped Bracket Match #${numA} and #${numB}!`);
+      } else if (mode === 'players') {
+        const payloadA = {
+          player1Id: fixtureB.player1Id || null,
+          player1Name: fixtureB.player1Name || '',
+          player2Id: fixtureB.player2Id || null,
+          player2Name: fixtureB.player2Name || '',
+          player1aId: fixtureB.player1aId || null,
+          player1aName: fixtureB.player1aName || '',
+          player1bId: fixtureB.player1bId || null,
+          player1bName: fixtureB.player1bName || '',
+          player2aId: fixtureB.player2aId || null,
+          player2aName: fixtureB.player2aName || '',
+          player2bId: fixtureB.player2bId || null,
+          player2bName: fixtureB.player2bName || '',
+        };
+        const payloadB = {
+          player1Id: fixtureA.player1Id || null,
+          player1Name: fixtureA.player1Name || '',
+          player2Id: fixtureA.player2Id || null,
+          player2Name: fixtureA.player2Name || '',
+          player1aId: fixtureA.player1aId || null,
+          player1aName: fixtureA.player1aName || '',
+          player1bId: fixtureA.player1bId || null,
+          player1bName: fixtureA.player1bName || '',
+          player2aId: fixtureA.player2aId || null,
+          player2aName: fixtureA.player2aName || '',
+          player2bId: fixtureA.player2bId || null,
+          player2bName: fixtureA.player2bName || '',
+        };
+        await updateDoc(refA, payloadA);
+        await updateDoc(refB, payloadB);
+        setBracketSwapSuccessMsg(`Swapped teams between Bracket Match #${fixtureA.matchNumber || 'A'} and #${fixtureB.matchNumber || 'B'}!`);
+      }
+
+      setBracketSwapModalFixture(null);
+      setTimeout(() => setBracketSwapSuccessMsg(null), 3500);
+    } catch (error) {
+      console.error("Error swapping bracket matches:", error);
+    } finally {
+      setIsBracketSwapping(false);
+    }
+  };
+
+  const handleBracketDrop = async (e: React.DragEvent, targetFixture: any) => {
+    e.preventDefault();
+    setIsBracketDraggingOverId(null);
+    if (!draggedBracketFixture || draggedBracketFixture.id === targetFixture.id) return;
+    const sourceFixture = draggedBracketFixture;
+    setDraggedBracketFixture(null);
+    await executeBracketMatchSwap(sourceFixture, targetFixture, 'matchNumber');
+  };
+
+  const sortByBracketMatchNumber = (a: any, b: any) => {
+    const n1 = parseInt(a.matchNumber, 10);
+    const n2 = parseInt(b.matchNumber, 10);
+    if (!isNaN(n1) && !isNaN(n2)) return n1 - n2;
+    if (a.matchNumber && b.matchNumber) return a.matchNumber.localeCompare(b.matchNumber, undefined, { numeric: true });
+    return (a.matchId || '').localeCompare(b.matchId || '');
+  };
+
+  // Filter & sort fixtures by stage/matchType
+  const preQuarters = useMemo(() => fixtures.filter(f => f.matchType === 'pre_quarter').sort(sortByBracketMatchNumber), [fixtures]);
+  const quarters = useMemo(() => fixtures.filter(f => f.matchType === 'quarter').sort(sortByBracketMatchNumber), [fixtures]);
+  const semis = useMemo(() => fixtures.filter(f => f.matchType === 'semi').sort(sortByBracketMatchNumber), [fixtures]);
+  const finals = useMemo(() => fixtures.filter(f => f.matchType === 'final').sort(sortByBracketMatchNumber), [fixtures]);
 
   const getPaddedStage = (fixturesList: any[], size: number) => {
     const list = [...fixturesList].slice(0, size);
@@ -1647,7 +1785,7 @@ export default function PointsTable({
           player2Name: p2.playerName,
           groupName: 'Pre-Quarters',
           matchType: 'pre_quarter',
-          pointsTarget: tournament?.sport === 'pickleball' ? '11' : (tournament?.sport === 'table_tennis' ? '11' : '15'),
+          pointsTarget: tournament?.sport === 'pickleball' ? '15' : (tournament?.sport === 'table_tennis' ? '11' : '15'),
           status: 'pending',
           scores: { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0 },
           matchId: generateShortId()
@@ -1697,7 +1835,7 @@ export default function PointsTable({
               player2Name: winners[i + 1]?.name,
               groupName: 'Quarter Finals',
               matchType: 'quarter',
-              pointsTarget: tournament?.sport === 'pickleball' ? '11' : (tournament?.sport === 'table_tennis' ? '11' : '15'),
+              pointsTarget: tournament?.sport === 'pickleball' ? '15' : (tournament?.sport === 'table_tennis' ? '11' : '15'),
               status: 'pending',
               scores: { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0 },
               matchId: generateShortId()
@@ -1765,7 +1903,7 @@ export default function PointsTable({
           player2Name: p2.playerName,
           groupName: 'Quarter Finals',
           matchType: 'quarter',
-          pointsTarget: tournament?.sport === 'pickleball' ? '11' : (tournament?.sport === 'table_tennis' ? '11' : '21'),
+          pointsTarget: tournament?.sport === 'pickleball' ? '15' : (tournament?.sport === 'table_tennis' ? '11' : '21'),
           status: 'pending',
           scores: { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0 },
           matchId: generateShortId()
@@ -1814,7 +1952,7 @@ export default function PointsTable({
               player2Name: winners[i + 1]?.name,
               groupName: 'Semi Finals',
               matchType: 'semi',
-              pointsTarget: tournament?.sport === 'pickleball' ? '11' : (tournament?.sport === 'table_tennis' ? '11' : '21'),
+              pointsTarget: tournament?.sport === 'pickleball' ? '15' : (tournament?.sport === 'table_tennis' ? '11' : '21'),
               status: 'pending',
               scores: { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0 },
               matchId: generateShortId()
@@ -1866,7 +2004,7 @@ export default function PointsTable({
             player2Name: p2.playerName,
             groupName: 'Semi Finals',
             matchType: 'semi',
-            pointsTarget: tournament?.sport === 'pickleball' ? '11' : (tournament?.sport === 'table_tennis' ? '11' : '21'),
+            pointsTarget: tournament?.sport === 'pickleball' ? '15' : (tournament?.sport === 'table_tennis' ? '11' : '21'),
             status: 'pending',
             scores: { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0 },
             matchId: generateShortId()
@@ -1914,7 +2052,7 @@ export default function PointsTable({
           player2Name: winners[1]?.name,
           groupName: 'Finals',
           matchType: 'final',
-          pointsTarget: tournament?.sport === 'pickleball' ? '11' : (tournament?.sport === 'table_tennis' ? '11' : '21'),
+          pointsTarget: tournament?.sport === 'pickleball' ? '15' : (tournament?.sport === 'table_tennis' ? '11' : '21'),
           status: 'pending',
           scores: { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0 },
           matchId: generateShortId()
@@ -1964,7 +2102,7 @@ export default function PointsTable({
             player2Name: p2.playerName,
             groupName: 'Finals',
             matchType: 'final',
-            pointsTarget: tournament?.sport === 'pickleball' ? '11' : (tournament?.sport === 'table_tennis' ? '11' : '21'),
+            pointsTarget: tournament?.sport === 'pickleball' ? '15' : (tournament?.sport === 'table_tennis' ? '11' : '21'),
             status: 'pending',
             scores: { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0 },
             matchId: generateShortId()
@@ -1982,13 +2120,13 @@ export default function PointsTable({
     }
   };
 
-  const renderBracketMatchCard = (f: any, idx: number, stageLabel: string, isGrandFinal = false) => {
+  const renderBracketMatchCard = (f: any, idx: number, stageLabel: string, isGrandFinal = false, stageList: any[] = []) => {
     const winner = getFixtureWinner(f);
     const isDoublesMatch = !!(f.isDoubles || f.player1aId || f.player1bId || f.player2aId || f.player2bId);
 
     // Determine scores safely
     const s = f.scores || { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0, p1g4: 0, p2g4: 0, p1g5: 0, p2g5: 0 };
-    const isCompleted = f.status === 'completed';
+    const isCompleted = f.status === 'completed' || !!f.isWalkover || !!f.finalizedAt || (s && ((s.p1g1||0) > 0 || (s.p2g1||0) > 0)) || matches.some(m => m.fixtureId === f.id);
 
     // Determine team displays and L2 names
     const p1NameMain = isDoublesMatch ? f.player1aName : f.player1Name;
@@ -2001,18 +2139,94 @@ export default function PointsTable({
     const p2L2Main = isDoublesMatch ? playerL2Map[f.player2aId] : playerL2Map[f.player2Id];
     const p2L2Partner = isDoublesMatch ? playerL2Map[f.player2bId] : null;
 
+    const isDragged = draggedBracketFixture?.id === f.id;
+    const isOver = isBracketDraggingOverId === f.id;
+
     if (isGrandFinal) {
       return (
-        <div key={f.id} id={`match-card-${stageLabel}-${idx}`} className="bg-slate-900 text-white border-2 border-amber-400/40 rounded-3xl p-5 shadow-xl relative group overflow-hidden hover:border-amber-400 transition-all duration-300 w-[260px] mx-auto shrink-0">
-          <div className="absolute top-0 right-0 p-2.5">
+        <div 
+          key={f.id} 
+          id={`match-card-${stageLabel}-${idx}`} 
+          draggable={canEdit}
+          onDragStart={(e) => handleBracketDragStart(e, f)}
+          onDragOver={(e) => handleBracketDragOver(e, f.id)}
+          onDragLeave={handleBracketDragLeave}
+          onDrop={(e) => handleBracketDrop(e, f)}
+          className={`bg-slate-900 text-white border-2 border-amber-400/40 rounded-3xl p-5 shadow-xl relative group overflow-hidden hover:border-amber-400 transition-all duration-300 w-[260px] mx-auto shrink-0 ${
+            canEdit ? 'cursor-grab active:cursor-grabbing' : ''
+          } ${
+            isDragged ? 'opacity-30 scale-[0.97]' : ''
+          } ${
+            isOver ? 'ring-2 ring-indigo-500 ring-offset-2 border-indigo-400 scale-[1.02] bg-indigo-50/10 shadow-lg' : ''
+          }`}
+        >
+          {isOver && (
+            <div className="absolute inset-0 bg-indigo-600/90 backdrop-blur-xs text-white z-20 rounded-3xl flex flex-col items-center justify-center p-3 text-center transition-all animate-in fade-in zoom-in-95 duration-150 shadow-xl border-2 border-indigo-400 pointer-events-none">
+              <ArrowLeftRight className="w-6 h-6 animate-bounce mb-1 text-indigo-200" />
+              <span className="text-xs font-black uppercase tracking-wider">Release Mouse to Swap</span>
+              <span className="text-[10px] text-indigo-100 font-semibold mt-0.5">
+                Match #{draggedBracketFixture?.matchNumber || 'Source'} ↔ Match #{f.matchNumber || 'Target'}
+              </span>
+            </div>
+          )}
+
+          <div className="absolute top-0 right-0 p-2.5 pointer-events-none">
             <Award className="w-6 h-6 text-amber-400 animate-pulse" />
           </div>
 
           {/* Match Header info */}
-          <div className="flex justify-between items-center text-[10px] font-black text-amber-400 uppercase tracking-widest border-b border-slate-800 pb-2.5 mb-3.5 pr-6">
-            <span>CHAMPIONSHIP FINALS ({f.pointsTarget || '21'} pts) {f.court ? `• ${f.court}` : ''}</span>
+          <div className="flex justify-between items-center text-[10px] font-black text-amber-400 uppercase tracking-widest border-b border-slate-800 pb-2.5 mb-3.5 pr-6 gap-1">
+            <div className="flex items-center gap-1 min-w-0">
+              {canEdit && (
+                <div className="flex items-center border border-slate-700 bg-slate-800 rounded-lg p-0.5 shrink-0">
+                  <div className="text-slate-400 hover:text-amber-400 transition cursor-grab active:cursor-grabbing p-0.5" title="Drag to swap bracket matches">
+                    <GripVertical className="w-3.5 h-3.5 shrink-0" />
+                  </div>
+                  <button
+                    type="button"
+                    disabled={idx === 0 || isBracketSwapping || !stageList[idx - 1]}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const targetFixture = stageList[idx - 1];
+                      if (targetFixture) executeBracketMatchSwap(f, targetFixture, 'matchNumber');
+                    }}
+                    className="p-0.5 text-slate-400 hover:text-amber-300 hover:bg-slate-700 rounded disabled:opacity-20 cursor-pointer transition"
+                    title="Upar karein (Move Match Up)"
+                  >
+                    <ChevronUp className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    disabled={idx === stageList.length - 1 || isBracketSwapping || !stageList[idx + 1]}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const targetFixture = stageList[idx + 1];
+                      if (targetFixture) executeBracketMatchSwap(f, targetFixture, 'matchNumber');
+                    }}
+                    className="p-0.5 text-slate-400 hover:text-amber-300 hover:bg-slate-700 rounded disabled:opacity-20 cursor-pointer transition"
+                    title="Niche karein (Move Match Down)"
+                  >
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+              <span className="truncate">FINALS ({f.pointsTarget || '21'} pts)</span>
+            </div>
             {canEdit && (
               <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setBracketSwapModalFixture(f);
+                    setBracketSwapTargetId('');
+                    setBracketSwapMode('matchNumber');
+                  }}
+                  className="text-amber-500/80 hover:text-amber-300 transition p-1 hover:bg-slate-800 rounded-lg shrink-0"
+                  title="Swap Bracket Match Order or Teams"
+                >
+                  <ArrowLeftRight className="w-3.5 h-3.5" />
+                </button>
                 <button 
                   onClick={() => handleOpenBracketSetupModal(stageLabel as any, idx, f)}
                   className="text-amber-500/60 hover:text-amber-300 transition p-1 hover:bg-slate-800 rounded-lg shrink-0"
@@ -2161,28 +2375,104 @@ export default function PointsTable({
 
     // Default design for Pre-Quarters, Quarters, Semis
     return (
-      <div key={f.id} id={`match-card-${stageLabel}-${idx}`} className="bg-white border border-slate-150 rounded-2xl shadow-sm relative group overflow-hidden hover:border-slate-300 hover:shadow-md transition duration-200 w-[260px] mx-auto shrink-0">
+      <div 
+        key={f.id} 
+        id={`match-card-${stageLabel}-${idx}`} 
+        draggable={canEdit}
+        onDragStart={(e) => handleBracketDragStart(e, f)}
+        onDragOver={(e) => handleBracketDragOver(e, f.id)}
+        onDragLeave={handleBracketDragLeave}
+        onDrop={(e) => handleBracketDrop(e, f)}
+        className={`bg-white border border-slate-150 rounded-2xl shadow-sm relative group overflow-hidden hover:border-slate-300 hover:shadow-md transition duration-200 w-[260px] mx-auto shrink-0 ${
+          canEdit ? 'cursor-grab active:cursor-grabbing' : ''
+        } ${
+          isDragged ? 'opacity-30 scale-[0.97]' : ''
+        } ${
+          isOver ? 'ring-2 ring-indigo-500 ring-offset-2 border-indigo-400 scale-[1.02] bg-indigo-50/5 shadow-lg' : ''
+        }`}
+      >
+        {isOver && (
+          <div className="absolute inset-0 bg-indigo-600/90 backdrop-blur-xs text-white z-20 rounded-2xl flex flex-col items-center justify-center p-3 text-center transition-all animate-in fade-in zoom-in-95 duration-150 shadow-xl border-2 border-indigo-400 pointer-events-none">
+            <ArrowLeftRight className="w-6 h-6 animate-bounce mb-1 text-indigo-200" />
+            <span className="text-xs font-black uppercase tracking-wider">Release Mouse to Swap</span>
+            <span className="text-[10px] text-indigo-100 font-semibold mt-0.5">
+              Match #{draggedBracketFixture?.matchNumber || 'Source'} ↔ Match #{f.matchNumber || 'Target'}
+            </span>
+          </div>
+        )}
+
         {/* Match Header info */}
-        <div className="flex justify-between items-center text-[9px] font-black text-slate-400 uppercase tracking-widest bg-slate-50 border-b border-slate-100 px-3 py-1.5">
-          <span>{stageLabel} {idx + 1} ({f.pointsTarget || '21'} pts) {f.court ? `• ${f.court}` : ''}</span>
-          {canEdit && (
-            <div className="flex items-center gap-1 shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
-              <button 
-                onClick={() => handleOpenBracketSetupModal(stageLabel as any, idx, f)}
-                className="text-slate-400 hover:text-indigo-600 transition p-1 hover:bg-indigo-50 rounded-lg"
-                title="Edit Match / Assign Players"
-              >
-                <Edit3 className="w-3.5 h-3.5" />
-              </button>
-              <button 
-                onClick={() => setFixtureToDelete(f)}
-                className="text-slate-400 hover:text-rose-600 transition p-1 hover:bg-rose-50 rounded-lg"
-                title="Delete Fixture"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          )}
+        <div className="flex justify-between items-center text-[9px] font-black text-slate-400 uppercase tracking-widest bg-slate-50 border-b border-slate-100 px-2.5 py-1.5 gap-1">
+          <div className="flex items-center gap-1 min-w-0">
+            {canEdit && (
+              <div className="flex items-center border border-slate-200 bg-white rounded-md p-0.5 shrink-0">
+                <div className="text-slate-400 hover:text-indigo-600 transition cursor-grab active:cursor-grabbing p-0.5" title="Drag to swap bracket matches">
+                  <GripVertical className="w-3 h-3 shrink-0" />
+                </div>
+                <button
+                  type="button"
+                  disabled={idx === 0 || isBracketSwapping || !stageList[idx - 1]}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const targetFixture = stageList[idx - 1];
+                    if (targetFixture) executeBracketMatchSwap(f, targetFixture, 'matchNumber');
+                  }}
+                  className="p-0.5 text-slate-500 hover:text-indigo-600 hover:bg-slate-100 rounded disabled:opacity-25 cursor-pointer transition"
+                  title="Upar karein (Move Match Up)"
+                >
+                  <ChevronUp className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  disabled={idx === stageList.length - 1 || isBracketSwapping || !stageList[idx + 1]}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const targetFixture = stageList[idx + 1];
+                    if (targetFixture) executeBracketMatchSwap(f, targetFixture, 'matchNumber');
+                  }}
+                  className="p-0.5 text-slate-500 hover:text-indigo-600 hover:bg-slate-100 rounded disabled:opacity-25 cursor-pointer transition"
+                  title="Niche karein (Move Match Down)"
+                >
+                  <ChevronDown className="w-3 h-3" />
+                </button>
+              </div>
+            )}
+            <span className="truncate">{stageLabel} {idx + 1} ({f.pointsTarget || '21'} pts)</span>
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            {canEdit && (
+              <>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setBracketSwapModalFixture(f);
+                    setBracketSwapTargetId('');
+                    setBracketSwapMode('matchNumber');
+                  }}
+                  className="text-slate-400 hover:text-indigo-600 transition p-1 hover:bg-indigo-50 rounded-lg"
+                  title="Swap Bracket Match Order or Teams"
+                >
+                  <ArrowLeftRight className="w-3.5 h-3.5 text-indigo-500" />
+                </button>
+                <button 
+                  onClick={() => handleOpenBracketSetupModal(stageLabel as any, idx, f)}
+                  className="text-slate-400 hover:text-indigo-600 transition p-1 hover:bg-indigo-50 rounded-lg"
+                  title="Edit Match / Assign Players"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                </button>
+                <button 
+                  onClick={() => setFixtureToDelete(f)}
+                  className="text-slate-400 hover:text-rose-600 transition p-1 hover:bg-rose-50 rounded-lg"
+                  title="Delete Fixture"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </>
+            )}
+          </div>
         </div>
 
         {/* Players list with scores on the right */}
@@ -3009,7 +3299,7 @@ export default function PointsTable({
                         </div>
                         <div className="flex flex-col justify-around flex-grow py-4 space-y-4">
                           {getPaddedStage(preQuarters, 8).map((f, idx) => 
-                            f ? renderBracketMatchCard(f, idx, 'PQ') : renderBracketPlaceholderCard('PQ', idx)
+                            f ? renderBracketMatchCard(f, idx, 'PQ', false, preQuarters) : renderBracketPlaceholderCard('PQ', idx)
                           )}
                         </div>
                       </div>
@@ -3026,7 +3316,7 @@ export default function PointsTable({
                         </div>
                         <div className="flex flex-col justify-around flex-grow py-4 space-y-4">
                           {getPaddedStage(quarters, 4).map((f, idx) => 
-                            f ? renderBracketMatchCard(f, idx, 'QF') : renderBracketPlaceholderCard('QF', idx)
+                            f ? renderBracketMatchCard(f, idx, 'QF', false, quarters) : renderBracketPlaceholderCard('QF', idx)
                           )}
                         </div>
                       </div>
@@ -3043,7 +3333,7 @@ export default function PointsTable({
                         </div>
                         <div className="flex flex-col justify-around flex-grow py-4 space-y-4">
                           {getPaddedStage(semis, 2).map((f, idx) => 
-                            f ? renderBracketMatchCard(f, idx, 'SF') : renderBracketPlaceholderCard('SF', idx)
+                            f ? renderBracketMatchCard(f, idx, 'SF', false, semis) : renderBracketPlaceholderCard('SF', idx)
                           )}
                         </div>
                       </div>
@@ -3060,7 +3350,7 @@ export default function PointsTable({
                         </div>
                         <div className="flex flex-col justify-around flex-grow py-4 space-y-4">
                           {getPaddedStage(finals, 1).map((f, idx) => 
-                            f ? renderBracketMatchCard(f, idx, 'FINAL', true) : renderBracketPlaceholderCard('FINAL', idx)
+                            f ? renderBracketMatchCard(f, idx, 'FINAL', true, finals) : renderBracketPlaceholderCard('FINAL', idx)
                           )}
                         </div>
                       </div>
@@ -3984,6 +4274,146 @@ export default function PointsTable({
                   className="px-5 py-2.5 rounded-xl font-extrabold text-xs bg-indigo-600 hover:bg-indigo-700 text-white shadow-md transition disabled:opacity-50 flex items-center gap-2"
                 >
                   {bmSaving ? 'Saving Match...' : 'Save & Add to Bracket'}
+                </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* Toast Notification for Bracket Swap */}
+      <AnimatePresence>
+        {bracketSwapSuccessMsg && (
+          <motion.div
+            initial={{ opacity: 0, y: 50, scale: 0.9 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 50, scale: 0.9 }}
+            className="fixed bottom-6 right-6 z-50 bg-slate-900 text-white px-5 py-3.5 rounded-2xl shadow-2xl border border-emerald-500/30 flex items-center gap-3"
+          >
+            <div className="w-8 h-8 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0">
+              <CheckCircle2 className="w-5 h-5" />
+            </div>
+            <div>
+              <p className="text-xs font-black text-emerald-400 uppercase tracking-wider">Bracket Updated</p>
+              <p className="text-xs font-bold text-slate-200">{bracketSwapSuccessMsg}</p>
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Bracket Match Swap Modal */}
+      <AnimatePresence>
+        {bracketSwapModalFixture && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-xs">
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95 }}
+              animate={{ opacity: 1, scale: 1 }}
+              exit={{ opacity: 0, scale: 0.95 }}
+              className="bg-white rounded-3xl shadow-2xl border border-slate-100 w-full max-w-lg overflow-hidden flex flex-col"
+            >
+              <div className="bg-slate-900 text-white p-5 flex items-center justify-between">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-2xl bg-indigo-600/30 border border-indigo-500/30 flex items-center justify-center text-indigo-400">
+                    <ArrowLeftRight className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <span className="text-[10px] font-black uppercase tracking-wider bg-indigo-950 text-indigo-400 px-2 py-0.5 rounded border border-indigo-900">
+                      Knockout Bracket Swap
+                    </span>
+                    <h3 className="text-base font-black text-white mt-0.5">
+                      Swap Match #{bracketSwapModalFixture.matchNumber || 'Source'}
+                    </h3>
+                  </div>
+                </div>
+                <button 
+                  onClick={() => setBracketSwapModalFixture(null)}
+                  className="p-1.5 text-slate-400 hover:text-white hover:bg-slate-800 rounded-xl transition"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className="p-6 space-y-5">
+                {/* Swap Mode Selection */}
+                <div>
+                  <label className="block text-xs font-black uppercase tracking-wider text-slate-500 mb-2">
+                    Swap Type
+                  </label>
+                  <div className="grid grid-cols-2 gap-3">
+                    <button
+                      type="button"
+                      onClick={() => setBracketSwapMode('matchNumber')}
+                      className={`p-3.5 rounded-2xl border text-left transition ${
+                        bracketSwapMode === 'matchNumber'
+                          ? 'bg-indigo-50 border-indigo-500 text-indigo-900 shadow-sm ring-2 ring-indigo-500/20'
+                          : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      <span className="text-xs font-black block">Match Order (# Pos)</span>
+                      <span className="text-[10px] font-semibold text-slate-500 block mt-0.5">
+                        Swap match sequence numbers
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBracketSwapMode('players')}
+                      className={`p-3.5 rounded-2xl border text-left transition ${
+                        bracketSwapMode === 'players'
+                          ? 'bg-indigo-50 border-indigo-500 text-indigo-900 shadow-sm ring-2 ring-indigo-500/20'
+                          : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      <span className="text-xs font-black block">Teams / Players</span>
+                      <span className="text-[10px] font-semibold text-slate-500 block mt-0.5">
+                        Swap assigned teams between matches
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Target Match Selection */}
+                <div>
+                  <label className="block text-xs font-black uppercase tracking-wider text-slate-500 mb-2">
+                    Select Target Match to Swap With
+                  </label>
+                  <select
+                    value={bracketSwapTargetId}
+                    onChange={(e) => setBracketSwapTargetId(e.target.value)}
+                    className="w-full bg-slate-50 border border-slate-200 rounded-2xl px-4 py-3 text-sm font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  >
+                    <option value="">-- Choose Target Bracket Match --</option>
+                    {[...preQuarters, ...quarters, ...semis, ...finals]
+                      .filter(m => m.id !== bracketSwapModalFixture.id)
+                      .map((m) => (
+                        <option key={m.id} value={m.id}>
+                          Match #{m.matchNumber || m.id} ({m.matchType?.toUpperCase()}) - {m.player1Name || 'TBD'} vs {m.player2Name || 'TBD'}
+                        </option>
+                      ))
+                    }
+                  </select>
+                </div>
+              </div>
+
+              {/* Footer Actions */}
+              <div className="bg-slate-50 p-4 border-t border-slate-100 flex items-center justify-end gap-3">
+                <button
+                  type="button"
+                  onClick={() => setBracketSwapModalFixture(null)}
+                  className="px-4 py-2.5 text-xs font-bold text-slate-600 hover:bg-slate-200 rounded-xl transition"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={!bracketSwapTargetId || isBracketSwapping}
+                  onClick={() => {
+                    const targetFix = fixtures.find((f: any) => f.id === bracketSwapTargetId);
+                    if (targetFix) executeBracketMatchSwap(bracketSwapModalFixture, targetFix, bracketSwapMode);
+                  }}
+                  className="px-5 py-2.5 text-xs font-black text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 rounded-xl transition shadow-md flex items-center gap-2"
+                >
+                  {isBracketSwapping && <Loader2 className="w-4 h-4 animate-spin text-white" />}
+                  Confirm Swap
                 </button>
               </div>
             </motion.div>

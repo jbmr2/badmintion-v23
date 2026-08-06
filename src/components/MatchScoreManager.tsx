@@ -11,7 +11,8 @@ import {
   getDocs, 
   deleteDoc,
   increment,
-  where
+  where,
+  writeBatch
 } from 'firebase/firestore';
 import { 
   Trophy, 
@@ -34,7 +35,11 @@ import {
   Copy,
   Check,
   AlertTriangle,
-  GripVertical
+  GripVertical,
+  ArrowLeftRight,
+  ChevronUp,
+  ChevronDown,
+  ListOrdered
 } from 'lucide-react';
 
 export default function MatchScoreManager({ 
@@ -76,10 +81,13 @@ export default function MatchScoreManager({
     const mType = f?.matchType || 'league';
     
     if (isPB) {
-      if (mType === 'league') {
-        return { maxSets: 1, winSetsNeeded: 1, pointsTarget: 15 };
+      if (mType === 'final') {
+        return { maxSets: 3, winSetsNeeded: 2, pointsTarget: Number(f?.pointsTarget) || 15 };
+      } else if (mType === 'league') {
+        return { maxSets: 1, winSetsNeeded: 1, pointsTarget: Number(f?.pointsTarget) || 15 };
       } else {
-        return { maxSets: 3, winSetsNeeded: 2, pointsTarget: 11 };
+        // pre_quarter, quarter, semi are 1 set
+        return { maxSets: 1, winSetsNeeded: 1, pointsTarget: Number(f?.pointsTarget) || 15 };
       }
     } else if (isTT) {
       return { maxSets: 5, winSetsNeeded: 3, pointsTarget: 11 };
@@ -120,9 +128,14 @@ export default function MatchScoreManager({
   const [resetMatchConfirm, setResetMatchConfirm] = useState<string | null>(null);
   const [clearSetConfirm, setClearSetConfirm] = useState<number | null>(null);
 
-  // Drag & Drop States for swapping matchNumber
+  // Drag & Drop & Swap Match States
   const [draggedFixture, setDraggedFixture] = useState<any | null>(null);
   const [isDraggingOverId, setIsDraggingOverId] = useState<string | null>(null);
+  const [swapSuccessMsg, setSwapSuccessMsg] = useState<string | null>(null);
+  const [swapModalFixture, setSwapModalFixture] = useState<any | null>(null);
+  const [swapTargetId, setSwapTargetId] = useState<string>('');
+  const [swapMode, setSwapMode] = useState<'matchNumber' | 'players' | 'court'>('matchNumber');
+  const [isSwapping, setIsSwapping] = useState<boolean>(false);
 
   const handleDragStart = (e: React.DragEvent, fixture: any) => {
     if (!canScore) {
@@ -146,6 +159,122 @@ export default function MatchScoreManager({
     setIsDraggingOverId(null);
   };
 
+  const executeMatchSwap = async (
+    fixtureA: any,
+    fixtureB: any,
+    mode: 'matchNumber' | 'players' | 'court' = 'matchNumber'
+  ) => {
+    if (!canScore || !fixtureA || !fixtureB || fixtureA.id === fixtureB.id) return;
+    setIsSwapping(true);
+    try {
+      const refA = doc(db, `tournaments/${tournamentId}/fixtures`, fixtureA.id);
+      const refB = doc(db, `tournaments/${tournamentId}/fixtures`, fixtureB.id);
+
+      if (mode === 'matchNumber') {
+        const sorted = [...fixtures].sort((a: any, b: any) => {
+          const n1 = parseInt(a.matchNumber, 10) || 0;
+          const n2 = parseInt(b.matchNumber, 10) || 0;
+          return n1 - n2;
+        });
+
+        const idxA = sorted.findIndex((f: any) => f.id === fixtureA.id);
+        const idxB = sorted.findIndex((f: any) => f.id === fixtureB.id);
+
+        let numA = fixtureA.matchNumber;
+        let numB = fixtureB.matchNumber;
+
+        if (!numA || !numB || numA === numB) {
+          numA = String(idxA >= 0 ? idxA + 1 : 1);
+          numB = String(idxB >= 0 ? idxB + 1 : 2);
+          if (numA === numB) {
+            numB = String(parseInt(numA, 10) + 1);
+          }
+        }
+
+        await updateDoc(refA, { matchNumber: numB });
+        await updateDoc(refB, { matchNumber: numA });
+
+        setSwapSuccessMsg(`Swapped Match #${numA} and Match #${numB} schedule order!`);
+      } else if (mode === 'players') {
+        const payloadA = {
+          player1Id: fixtureB.player1Id || null,
+          player1Name: fixtureB.player1Name || '',
+          player2Id: fixtureB.player2Id || null,
+          player2Name: fixtureB.player2Name || '',
+          player1aId: fixtureB.player1aId || null,
+          player1aName: fixtureB.player1aName || '',
+          player1bId: fixtureB.player1bId || null,
+          player1bName: fixtureB.player1bName || '',
+          player2aId: fixtureB.player2aId || null,
+          player2aName: fixtureB.player2aName || '',
+          player2bId: fixtureB.player2bId || null,
+          player2bName: fixtureB.player2bName || '',
+        };
+        const payloadB = {
+          player1Id: fixtureA.player1Id || null,
+          player1Name: fixtureA.player1Name || '',
+          player2Id: fixtureA.player2Id || null,
+          player2Name: fixtureA.player2Name || '',
+          player1aId: fixtureA.player1aId || null,
+          player1aName: fixtureA.player1aName || '',
+          player1bId: fixtureA.player1bId || null,
+          player1bName: fixtureA.player1bName || '',
+          player2aId: fixtureA.player2aId || null,
+          player2aName: fixtureA.player2aName || '',
+          player2bId: fixtureA.player2bId || null,
+          player2bName: fixtureA.player2bName || '',
+        };
+        await updateDoc(refA, payloadA);
+        await updateDoc(refB, payloadB);
+        setSwapSuccessMsg(`Swapped players/teams between Match #${fixtureA.matchNumber || 'A'} and Match #${fixtureB.matchNumber || 'B'}!`);
+      } else if (mode === 'court') {
+        const courtA = fixtureA.court || '';
+        const timeA = fixtureA.scheduledTime || '';
+        const courtB = fixtureB.court || '';
+        const timeB = fixtureB.scheduledTime || '';
+
+        await updateDoc(refA, { court: courtB, scheduledTime: timeB });
+        await updateDoc(refB, { court: courtA, scheduledTime: timeA });
+        setSwapSuccessMsg(`Swapped court & time for Match #${fixtureA.matchNumber || 'A'} and Match #${fixtureB.matchNumber || 'B'}!`);
+      }
+
+      setSwapModalFixture(null);
+      setTimeout(() => setSwapSuccessMsg(null), 4000);
+    } catch (error) {
+      console.error("Error swapping matches:", error);
+    } finally {
+      setIsSwapping(false);
+    }
+  };
+
+  const handleAutoRenumberMatches = async () => {
+    if (!canScore || fixtures.length === 0) return;
+    if (!confirm("Do you want to re-number all matches sequentially (#1, #2, #3...) to fix any duplicate match numbers?")) return;
+    setIsSwapping(true);
+    try {
+      const sorted = [...fixtures].sort((a: any, b: any) => {
+        const n1 = parseInt(a.matchNumber, 10) || 0;
+        const n2 = parseInt(b.matchNumber, 10) || 0;
+        if (n1 !== n2) return n1 - n2;
+        return (a.matchId || '').localeCompare(b.matchId || '');
+      });
+
+      const batch = writeBatch(db);
+      sorted.forEach((f, idx) => {
+        const ref = doc(db, `tournaments/${tournamentId}/fixtures`, f.id);
+        batch.update(ref, { matchNumber: String(idx + 1) });
+      });
+      await batch.commit();
+      setSwapSuccessMsg("Successfully re-numbered all matches sequentially (#1, #2, #3...)!");
+      setTimeout(() => setSwapSuccessMsg(null), 4000);
+    } catch (err) {
+      console.error("Error renumbering matches:", err);
+      alert("Failed to renumber matches.");
+    } finally {
+      setIsSwapping(false);
+    }
+  };
+
   const handleDrop = async (e: React.DragEvent, targetFixture: any) => {
     e.preventDefault();
     setIsDraggingOverId(null);
@@ -154,20 +283,9 @@ export default function MatchScoreManager({
       return;
     }
 
-    try {
-      const draggedNum = draggedFixture.matchNumber || '';
-      const targetNum = targetFixture.matchNumber || '';
-
-      const draggedRef = doc(db, `tournaments/${tournamentId}/fixtures`, draggedFixture.id);
-      const targetRef = doc(db, `tournaments/${tournamentId}/fixtures`, targetFixture.id);
-
-      await updateDoc(draggedRef, { matchNumber: targetNum });
-      await updateDoc(targetRef, { matchNumber: draggedNum });
-    } catch (error) {
-      console.error("Error swapping match numbers via drag and drop:", error);
-    } finally {
-      setDraggedFixture(null);
-    }
+    const sourceFixture = draggedFixture;
+    setDraggedFixture(null);
+    await executeMatchSwap(sourceFixture, targetFixture, 'matchNumber');
   };
 
   const copyObsUrl = (fixtureId: string) => {
@@ -1170,7 +1288,7 @@ export default function MatchScoreManager({
 
                   {/* Matches Grid */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-                    {groupMatches.map((f) => {
+                    {groupMatches.map((f, idx) => {
                 const status = f.status || 'pending';
                 const matchResult = matches.find(m => m.fixtureId === f.id);
                 const currentScores = f.scores || { p1g1: 0, p2g1: 0, p1g2: 0, p2g2: 0, p1g3: 0, p2g3: 0 };
@@ -1215,13 +1333,51 @@ export default function MatchScoreManager({
                       isOver ? 'ring-2 ring-indigo-500 ring-offset-2 border-indigo-400 scale-[1.02] bg-indigo-50/5 shadow-lg' : ''
                     }`}
                   >
+                    {isOver && (
+                      <div className="absolute inset-0 bg-indigo-600/90 backdrop-blur-xs text-white z-20 rounded-2xl flex flex-col items-center justify-center p-3 text-center transition-all animate-in fade-in zoom-in-95 duration-150 shadow-xl border-2 border-indigo-400 pointer-events-none">
+                        <ArrowLeftRight className="w-6 h-6 animate-bounce mb-1 text-indigo-200" />
+                        <span className="text-xs font-black uppercase tracking-wider">Release Mouse to Swap</span>
+                        <span className="text-[10px] text-indigo-100 font-semibold mt-0.5">
+                          Match #{draggedFixture?.matchNumber || 'Source'} ↔ Match #{f.matchNumber || 'Target'}
+                        </span>
+                      </div>
+                    )}
+
                     {/* Card Top: Match Info */}
                     <div className="flex justify-between items-start gap-1.5">
                       <div className="space-y-0.5 min-w-0 flex-1">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           {canScore && (
-                            <div className="text-slate-400 hover:text-indigo-500 transition cursor-grab active:cursor-grabbing p-0.5" title="Drag to swap match numbers">
-                              <GripVertical className="w-3.5 h-3.5 shrink-0" />
+                            <div className="flex items-center border border-slate-200 bg-slate-50 rounded-lg p-0.5 shrink-0">
+                              <div className="text-slate-400 hover:text-indigo-600 transition cursor-grab active:cursor-grabbing p-0.5" title="Drag to swap match numbers">
+                                <GripVertical className="w-3.5 h-3.5 shrink-0" />
+                              </div>
+                              <button
+                                type="button"
+                                disabled={idx === 0 || isSwapping}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  const targetFixture = groupMatches[idx - 1];
+                                  if (targetFixture) executeMatchSwap(f, targetFixture, 'matchNumber');
+                                }}
+                                className="p-0.5 text-slate-500 hover:text-indigo-600 hover:bg-white rounded disabled:opacity-25 cursor-pointer transition"
+                                title="Upar karein (Move Match Up)"
+                              >
+                                <ChevronUp className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={idx === groupMatches.length - 1 || isSwapping}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  const targetFixture = groupMatches[idx + 1];
+                                  if (targetFixture) executeMatchSwap(f, targetFixture, 'matchNumber');
+                                }}
+                                className="p-0.5 text-slate-500 hover:text-indigo-600 hover:bg-white rounded disabled:opacity-25 cursor-pointer transition"
+                                title="Niche karein (Move Match Down)"
+                              >
+                                <ChevronDown className="w-3.5 h-3.5" />
+                              </button>
                             </div>
                           )}
                           {f.matchNumber && (
@@ -1439,6 +1595,20 @@ export default function MatchScoreManager({
                       </div>
 
                       <div className="flex items-center gap-1 shrink-0">
+                        {canScore && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSwapModalFixture(f);
+                              setSwapTargetId('');
+                              setSwapMode('matchNumber');
+                            }}
+                            className="p-1 rounded-lg border border-slate-200 bg-white text-slate-500 hover:text-indigo-600 hover:border-indigo-300 transition flex items-center gap-0.5 text-[10px] font-bold"
+                            title="Swap match order or teams"
+                          >
+                            <ArrowLeftRight className="w-3 h-3 text-indigo-500" />
+                          </button>
+                        )}
                         <button
                           onClick={() => copyObsUrl(f.id)}
                           className={`p-1 rounded-lg border transition ${
@@ -2182,6 +2352,156 @@ export default function MatchScoreManager({
                 className="w-full py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold rounded-xl text-xs transition cursor-pointer"
               >
                 Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Floating Dragging Banner */}
+      {draggedFixture && (
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 bg-slate-900/95 text-white px-5 py-3 rounded-2xl shadow-2xl border border-indigo-500/30 backdrop-blur-md flex items-center gap-3 animate-in slide-in-from-bottom-5">
+          <div className="w-8 h-8 rounded-xl bg-indigo-500/20 text-indigo-400 flex items-center justify-center">
+            <GripVertical className="w-5 h-5 animate-pulse" />
+          </div>
+          <div>
+            <p className="text-xs font-bold text-white">
+              Swapping Match #{draggedFixture.matchNumber || 'Selected'}
+            </p>
+            <p className="text-[10px] text-slate-400">
+              Hover mouse over any target match card and drop to swap position!
+            </p>
+          </div>
+          <button 
+            type="button"
+            onClick={() => setDraggedFixture(null)}
+            className="ml-2 px-2.5 py-1 text-slate-400 hover:text-white text-xs font-bold rounded-lg hover:bg-slate-800 transition cursor-pointer"
+          >
+            Cancel
+          </button>
+        </div>
+      )}
+
+      {/* Swap Success Toast */}
+      {swapSuccessMsg && (
+        <div className="fixed top-20 right-6 z-50 bg-emerald-600 text-white px-4 py-2.5 rounded-xl shadow-xl border border-emerald-400/30 flex items-center gap-2.5 animate-in slide-in-from-top-4">
+          <CheckCircle2 className="w-4.5 h-4.5 text-emerald-100 shrink-0" />
+          <span className="text-xs font-bold">{swapSuccessMsg}</span>
+        </div>
+      )}
+
+      {/* SWAP MATCH MODAL */}
+      {swapModalFixture && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl p-6 max-w-md w-full shadow-2xl border border-slate-100 space-y-5 animate-in zoom-in-95 duration-150">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2 text-indigo-600">
+                <ArrowLeftRight className="w-5 h-5" />
+                <h3 className="font-extrabold text-base text-slate-900">
+                  Swap Match #{swapModalFixture.matchNumber || 'Selected'}
+                </h3>
+              </div>
+              <button 
+                type="button"
+                onClick={() => setSwapModalFixture(null)}
+                className="p-1.5 text-slate-400 hover:text-slate-600 hover:bg-slate-100 rounded-xl"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="bg-slate-50 border border-slate-100 rounded-2xl p-3.5 space-y-1">
+              <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">Current Match</span>
+              <p className="text-xs font-black text-slate-800">
+                Match #{swapModalFixture.matchNumber || '-'} ({swapModalFixture.groupName || 'Pool'}): {swapModalFixture.player1Name || swapModalFixture.player1aName || 'TBD'} vs {swapModalFixture.player2Name || swapModalFixture.player2aName || 'TBD'}
+              </p>
+            </div>
+
+            {/* Swap Mode Selection */}
+            <div className="space-y-2">
+              <label className="text-xs font-extrabold text-slate-700">Select What to Swap</label>
+              <div className="grid grid-cols-3 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setSwapMode('matchNumber')}
+                  className={`p-2.5 rounded-xl border text-left text-xs font-bold transition flex flex-col gap-1 cursor-pointer ${
+                    swapMode === 'matchNumber' 
+                      ? 'bg-indigo-50 border-indigo-500 text-indigo-700 shadow-xs' 
+                      : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  <span className="font-black">🔢 Order</span>
+                  <span className="text-[9px] text-slate-400 font-normal">Swap # position</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setSwapMode('players')}
+                  className={`p-2.5 rounded-xl border text-left text-xs font-bold transition flex flex-col gap-1 cursor-pointer ${
+                    swapMode === 'players' 
+                      ? 'bg-indigo-50 border-indigo-500 text-indigo-700 shadow-xs' 
+                      : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  <span className="font-black">👥 Teams</span>
+                  <span className="text-[9px] text-slate-400 font-normal">Swap players</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setSwapMode('court')}
+                  className={`p-2.5 rounded-xl border text-left text-xs font-bold transition flex flex-col gap-1 cursor-pointer ${
+                    swapMode === 'court' 
+                      ? 'bg-indigo-50 border-indigo-500 text-indigo-700 shadow-xs' 
+                      : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  <span className="font-black">🏟️ Court</span>
+                  <span className="text-[9px] text-slate-400 font-normal">Swap venue/time</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Target Match Dropdown */}
+            <div className="space-y-1.5">
+              <label className="text-xs font-extrabold text-slate-700">Select Target Match to Swap With</label>
+              <select
+                value={swapTargetId}
+                onChange={(e) => setSwapTargetId(e.target.value)}
+                className="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold text-slate-800 focus:border-indigo-500 outline-hidden"
+              >
+                <option value="">-- Choose target match --</option>
+                {fixtures
+                  .filter((f: any) => f.id !== swapModalFixture.id)
+                  .map((target: any) => (
+                    <option key={target.id} value={target.id}>
+                      Match #{target.matchNumber || '?'} [{target.groupName || 'Pool'}]: {target.player1Name || target.player1aName || 'TBD'} vs {target.player2Name || target.player2aName || 'TBD'}
+                    </option>
+                  ))}
+              </select>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5 border-t border-slate-100 pt-3">
+              <button
+                type="button"
+                onClick={() => setSwapModalFixture(null)}
+                className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-xs rounded-xl cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!swapTargetId || isSwapping}
+                onClick={() => {
+                  const targetFix = fixtures.find((f: any) => f.id === swapTargetId);
+                  if (targetFix) {
+                    executeMatchSwap(swapModalFixture, targetFix, swapMode);
+                  }
+                }}
+                className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-black text-xs rounded-xl flex items-center gap-1.5 cursor-pointer"
+              >
+                <ArrowLeftRight className="w-3.5 h-3.5" />
+                Confirm Swap
               </button>
             </div>
           </div>

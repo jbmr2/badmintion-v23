@@ -104,6 +104,58 @@ export default function HierarchyManager({
   // Pre-calculated master-hierarchy API states
   const [apiCalculatedData, setApiCalculatedData] = useState<any | null>(null);
   const [isApiLoading, setIsApiLoading] = useState<boolean>(false);
+  const [selectedHierarchySport, setSelectedHierarchySport] = useState<'all' | 'badminton' | 'pickleball' | 'table_tennis'>('all');
+
+  // Fetch pre-calculated API data from Firebase when selectedTournamentId is 'all' or when sport changes
+  useEffect(() => {
+    if (selectedTournamentId === 'all') {
+      const fetchCalculatedData = async () => {
+        setIsApiLoading(true);
+        try {
+          let endpoint = '/api/master-hierarchy';
+          if (selectedHierarchySport === 'badminton') endpoint = '/api/badminton/master-hierarchy';
+          else if (selectedHierarchySport === 'pickleball') endpoint = '/api/pickleball/master-hierarchy';
+          else if (selectedHierarchySport === 'table_tennis') endpoint = '/api/table-tennis/master-hierarchy';
+
+          const res = await fetch(endpoint);
+          if (res.ok) {
+            const data = await res.json();
+            setApiCalculatedData(data);
+          }
+        } catch (err) {
+          console.error("Error fetching master hierarchy API:", err);
+        } finally {
+          setIsApiLoading(false);
+        }
+      };
+      fetchCalculatedData();
+    } else {
+      setApiCalculatedData(null);
+    }
+  }, [selectedTournamentId, selectedHierarchySport]);
+
+  const handleForceRecalculateAndStoreInFirebase = async () => {
+    setIsApiLoading(true);
+    try {
+      const res = await fetch('/api/master-hierarchy/recalculate', { method: 'POST' });
+      if (res.ok) {
+        let endpoint = '/api/master-hierarchy?force=true';
+        if (selectedHierarchySport === 'badminton') endpoint = '/api/badminton/master-hierarchy?force=true';
+        else if (selectedHierarchySport === 'pickleball') endpoint = '/api/pickleball/master-hierarchy?force=true';
+        else if (selectedHierarchySport === 'table_tennis') endpoint = '/api/table-tennis/master-hierarchy?force=true';
+
+        const dataRes = await fetch(endpoint);
+        if (dataRes.ok) {
+          const data = await dataRes.json();
+          setApiCalculatedData(data);
+        }
+      }
+    } catch (err) {
+      console.error("Error recalculating master hierarchy:", err);
+    } finally {
+      setIsApiLoading(false);
+    }
+  };
 
   const isSpecialScoringCategory = (groupName?: string, fixtureTournamentId?: string): boolean => {
     const g = groupName || '';
@@ -161,28 +213,6 @@ export default function HierarchyManager({
     return false;
   };
 
-  // Fetch pre-calculated API data when selectedTournamentId is 'all'
-  useEffect(() => {
-    if (selectedTournamentId === 'all') {
-      const fetchCalculatedData = async () => {
-        setIsApiLoading(true);
-        try {
-          const res = await fetch('/api/master-hierarchy');
-          if (res.ok) {
-            const data = await res.json();
-            setApiCalculatedData(data);
-          }
-        } catch (err) {
-          console.error("Error fetching `/api/master-hierarchy`:", err);
-        } finally {
-          setIsApiLoading(false);
-        }
-      };
-      fetchCalculatedData();
-    } else {
-      setApiCalculatedData(null);
-    }
-  }, [selectedTournamentId]);
 
   // Custom states for complete visual bracket/tree representation
   const [allLevel2, setAllLevel2] = useState<{[l1Id: string]: any[]}>({});
@@ -3110,19 +3140,81 @@ export default function HierarchyManager({
 
             {/* Nested Sub-tabs */}
             <div className="bg-white p-6 rounded-2xl border border-slate-100 shadow-sm space-y-6">
+              {/* Sport Filter Controls for Master Hierarchy */}
+              {selectedTournamentId === 'all' && (
+                <div className="p-4 bg-gradient-to-r from-slate-900 to-indigo-950 text-white rounded-2xl space-y-3 shadow-md">
+                  <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 flex items-center gap-1">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping"></span>
+                          Firebase Firestore Stored Data
+                        </span>
+                        {apiCalculatedData?.timestamp && (
+                          <span className="text-[10px] text-slate-400 font-mono">
+                            Updated: {new Date(apiCalculatedData.timestamp).toLocaleTimeString()}
+                          </span>
+                        )}
+                      </div>
+                      <h4 className="text-sm font-extrabold text-white mt-1">Pre-Calculated Master Hierarchy APIs</h4>
+                      <p className="text-xs text-slate-300">Select a sport to load auto-calculated points directly stored in Firebase Firestore without recomputing.</p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={handleForceRecalculateAndStoreInFirebase}
+                      disabled={isApiLoading}
+                      className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 active:scale-95 text-white font-bold text-xs rounded-xl transition flex items-center gap-1.5 shadow-sm shrink-0 cursor-pointer disabled:opacity-50"
+                    >
+                      {isApiLoading ? (
+                        <>
+                          <span className="w-3.5 h-3.5 border-2 border-white border-t-transparent rounded-full animate-spin"></span>
+                          Calculating & Storing in Firebase...
+                        </>
+                      ) : (
+                        <>
+                          ⚡ Recalculate & Sync to Firebase
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    {[
+                      { id: 'all', label: '🌐 All Sports', api: '/api/master-hierarchy' },
+                      { id: 'badminton', label: '🏸 Badminton API', api: '/api/badminton/master-hierarchy' },
+                      { id: 'pickleball', label: '🏓 Pickleball API', api: '/api/pickleball/master-hierarchy' },
+                      { id: 'table_tennis', label: '🏓 Table Tennis API', api: '/api/table-tennis/master-hierarchy' }
+                    ].map((s) => (
+                      <button
+                        key={s.id}
+                        onClick={() => setSelectedHierarchySport(s.id as any)}
+                        className={`px-3.5 py-1.5 rounded-xl text-xs font-black transition flex items-center gap-1.5 border ${
+                          selectedHierarchySport === s.id
+                            ? 'bg-white text-slate-900 border-white shadow-sm'
+                            : 'bg-white/10 text-slate-200 border-white/10 hover:bg-white/20'
+                        }`}
+                      >
+                        {s.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-slate-100 pb-5">
                 <div>
                   <h3 className="text-lg font-black text-slate-800 flex items-center gap-2 flex-wrap">
                     Cumulative Multi-Level Standings
                     {selectedTournamentId === 'all' && (
                       <span className="text-[10px] bg-indigo-100 text-indigo-700 px-2.5 py-0.5 rounded-full font-bold uppercase tracking-wider">
-                        All Tournaments Combined
+                        {selectedHierarchySport === 'all' ? 'All Sports Combined' : selectedHierarchySport.toUpperCase()}
                       </span>
                     )}
                   </h3>
                   <p className="text-xs text-slate-400 mt-0.5">
                     {selectedTournamentId === 'all' 
-                      ? 'Aggregating points, wins, and losses dynamically across all tournaments' 
+                      ? 'Displaying L2 (Chapters), L1 (Parents), and Root level data fetched directly from Firebase stored collections' 
                       : 'Real-time point aggregation synchronized down to individual player matches'}
                   </p>
                 </div>

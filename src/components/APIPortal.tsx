@@ -32,7 +32,7 @@ interface APIPortalProps {
 }
 
 interface APIEndpoint {
-  method: 'GET';
+  method: 'GET' | 'POST';
   path: string;
   description: string;
   requiresTournamentId: boolean;
@@ -193,25 +193,31 @@ export default function APIPortal({ currentTournamentId, onBack }: APIPortalProp
     {
       method: 'GET',
       path: '/api/master-hierarchy',
-      description: 'Global master-hierarchy endpoint combining organizational structures, rosters, standings, and matches across all tournaments into one consolidated payload.',
+      description: 'Fetch pre-calculated Global Master Hierarchy points (Roots, Level 1 Parents, Level 2 Chapters) across all sports stored in Firebase Firestore.',
       requiresTournamentId: false
     },
     {
       method: 'GET',
       path: '/api/badminton/master-hierarchy',
-      description: 'Fetch all consolidated Badminton tournaments combined (Rosters, Standings, Groups, Fixtures, Matches, Roots) in ONE high-speed, cached response.',
+      description: 'Fetch pre-calculated Badminton Master Hierarchy points (Roots, Level 1 Parents, Level 2 Chapters) directly from Firebase Firestore.',
       requiresTournamentId: false
     },
     {
       method: 'GET',
       path: '/api/table-tennis/master-hierarchy',
-      description: 'Fetch all consolidated Table Tennis tournaments combined (Rosters, Standings, Groups, Fixtures, Matches, Roots) in ONE high-speed, cached response.',
+      description: 'Fetch pre-calculated Table Tennis Master Hierarchy points (Roots, Level 1 Parents, Level 2 Chapters) directly from Firebase Firestore.',
       requiresTournamentId: false
     },
     {
       method: 'GET',
       path: '/api/pickleball/master-hierarchy',
-      description: 'Fetch all consolidated Pickleball tournaments combined (Rosters, Standings, Groups, Fixtures, Matches, Roots) in ONE high-speed, cached response.',
+      description: 'Fetch pre-calculated Pickleball Master Hierarchy points (Roots, Level 1 Parents, Level 2 Chapters) directly from Firebase Firestore.',
+      requiresTournamentId: false
+    },
+    {
+      method: 'POST',
+      path: '/api/master-hierarchy/recalculate',
+      description: 'Trigger immediate recalculation and Firebase Firestore update for all 3 sports (Badminton, Table Tennis, Pickleball) and Global Master Hierarchy.',
       requiresTournamentId: false
     }
   ];

@@ -51,10 +51,13 @@ export default function RefereePanel({ tournamentId, userRole = 'user' }: Refere
     const mType = f?.matchType || 'league';
     
     if (isPB) {
-      if (mType === 'league') {
-        return { maxSets: 1, winSetsNeeded: 1, pointsTarget: 15 };
+      if (mType === 'final') {
+        return { maxSets: 3, winSetsNeeded: 2, pointsTarget: Number(f?.pointsTarget) || 15 };
+      } else if (mType === 'league') {
+        return { maxSets: 1, winSetsNeeded: 1, pointsTarget: Number(f?.pointsTarget) || 15 };
       } else {
-        return { maxSets: 3, winSetsNeeded: 2, pointsTarget: 11 };
+        // pre_quarter, quarter, semi are 1 set
+        return { maxSets: 1, winSetsNeeded: 1, pointsTarget: Number(f?.pointsTarget) || 15 };
       }
     } else if (isTT) {
       return { maxSets: 5, winSetsNeeded: 3, pointsTarget: 11 };
